@@ -245,6 +245,8 @@ BEGIN
 END;
 $fn$;
 
+REVOKE ALL ON FUNCTION public.private_set_updated_at() FROM PUBLIC, anon, authenticated;
+
 DROP TRIGGER IF EXISTS trg_users_updated_at ON public.users;
 CREATE TRIGGER trg_users_updated_at
   BEFORE UPDATE ON public.users

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import * as XLSX from "xlsx";
-import { buildGradesCsv, buildGradesWorkbook } from "@/lib/exporters/grades-excel";
+import { buildGradesCsv, buildGradesSheetData } from "@/lib/exporters/grades-excel";
 import { parseQuestionsCsv, parseQuestionsJson } from "@/lib/importers/questions";
 
 describe("Importador de questões e exportador de boletim", () => {
@@ -73,11 +72,16 @@ describe("Importador de questões e exportador de boletim", () => {
       ],
     };
 
-    const wb = buildGradesWorkbook(input);
-    const sheet = wb.Sheets[wb.SheetNames[0]];
-    const rows = XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1 });
+    const { rows, columns } = buildGradesSheetData(input);
+    const cellValue = (cell: unknown): string => {
+      if (cell && typeof cell === "object" && "value" in cell) {
+        return String((cell as { value: unknown }).value ?? "");
+      }
+      return String(cell ?? "");
+    };
 
-    expect(rows[0]).toEqual([
+    expect(columns).toHaveLength(7);
+    expect(rows[0].map(cellValue)).toEqual([
       "Eixo de Conhecimento",
       "Usuário",
       "Aluno",
@@ -86,8 +90,8 @@ describe("Importador de questões e exportador de boletim", () => {
       "Média Aritmética",
       "Situação (>= 7,0)",
     ]);
-    expect(rows[1]).toContain("Aprovado");
-    expect(rows[2]).toContain("Abaixo da média");
+    expect(rows[1].map(cellValue)).toContain("Aprovado");
+    expect(rows[2].map(cellValue)).toContain("Abaixo da média");
 
     const csv = buildGradesCsv(input);
     expect(csv.startsWith("\uFEFF")).toBe(true);

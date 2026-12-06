@@ -1,5 +1,7 @@
-import * as XLSX from "xlsx";
+import writeXlsxFile, { type Row, type SheetOptions } from "write-excel-file/browser";
 import { DEFAULT_PASSING_GRADE, roundToTwo } from "@/lib/grading";
+
+type ColumnConfig = NonNullable<SheetOptions<unknown>["columns"]>[number];
 
 export interface GradeExportActivity {
   id: string;
@@ -74,23 +76,27 @@ export function buildGradesMatrixRows(input: GradeExportInput): string[][] {
 }
 
 /**
- * Gera um Workbook `.xlsx` contendo o boletim do Eixo de Conhecimento.
+ * Monta os dados estruturados da planilha `.xlsx` do boletim do Eixo de Conhecimento.
  */
-export function buildGradesWorkbook(input: GradeExportInput): XLSX.WorkBook {
-  const rows = buildGradesMatrixRows(input);
-  const worksheet = XLSX.utils.aoa_to_sheet(rows);
-  worksheet["!cols"] = [
-    { wch: 28 },
-    { wch: 18 },
-    { wch: 26 },
-    ...input.activities.map(() => ({ wch: 18 })),
-    { wch: 18 },
-    { wch: 20 },
+export function buildGradesSheetData(input: GradeExportInput): {
+  rows: Row[];
+  columns: ColumnConfig[];
+} {
+  const matrix = buildGradesMatrixRows(input);
+  const rows: Row[] = matrix.map((row, rowIdx) =>
+    row.map((value) => (rowIdx === 0 ? { value, fontWeight: "bold" as const } : { value })),
+  );
+
+  const columns: ColumnConfig[] = [
+    { width: 28 },
+    { width: 18 },
+    { width: 26 },
+    ...input.activities.map(() => ({ width: 18 })),
+    { width: 18 },
+    { width: 20 },
   ];
 
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, "Boletim");
-  return workbook;
+  return { rows, columns };
 }
 
 /**
@@ -105,12 +111,15 @@ export function buildGradesCsv(input: GradeExportInput): string {
 /**
  * Faz o download do boletim em formato `.xlsx` no navegador.
  */
-export function exportGradesXlsx(
+export async function exportGradesXlsx(
   input: GradeExportInput,
   filename = "boletim-sala-do-templo.xlsx",
-): void {
-  const workbook = buildGradesWorkbook(input);
-  XLSX.writeFile(workbook, filename);
+): Promise<void> {
+  const { rows, columns } = buildGradesSheetData(input);
+  await writeXlsxFile(rows, {
+    sheet: "Boletim",
+    columns,
+  }).toFile(filename);
 }
 
 /**

@@ -62,7 +62,7 @@ export function AdminReportsPage() {
       students: report.students,
     };
     if (format === "xlsx") {
-      exportGradesXlsx(payload);
+      void exportGradesXlsx(payload);
     } else {
       exportGradesCsv(payload);
     }

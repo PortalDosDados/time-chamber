@@ -1,4 +1,3 @@
-import * as XLSX from "xlsx";
 import { z } from "zod";
 import type { QuestionType } from "@/types/domain";
 
@@ -128,22 +127,91 @@ function parseQuestionType(rawType: string): QuestionType {
   return "MULTIPLE_CHOICE";
 }
 
+function detectCsvDelimiter(text: string): "," | ";" {
+  let commas = 0;
+  let semicolons = 0;
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      continue;
+    }
+    if (!inQuotes && (ch === "\n" || ch === "\r")) {
+      break;
+    }
+    if (!inQuotes) {
+      if (ch === ",") commas += 1;
+      if (ch === ";") semicolons += 1;
+    }
+  }
+
+  return semicolons > commas ? ";" : ",";
+}
+
+function parseCsvMatrix(rawCsv: string): string[][] {
+  const text = rawCsv.replace(/^\uFEFF/, "");
+  if (!text.trim()) return [];
+
+  const delimiter = detectCsvDelimiter(text);
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(field);
+      field = "";
+    } else if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && text[i + 1] === "\n") {
+        i += 1;
+      }
+      row.push(field);
+      if (row.some((cell) => cell.trim().length > 0)) {
+        rows.push(row);
+      }
+      row = [];
+      field = "";
+    } else {
+      field += ch;
+    }
+  }
+
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    if (row.some((cell) => cell.trim().length > 0)) {
+      rows.push(row);
+    }
+  }
+
+  return rows;
+}
+
 /**
  * Importa questões em lote a partir de CSV com colunas:
  * `Tipo`, `Enunciado`, `Alternativa A`..`Alternativa E` (ou `A`..`E`), `Correta`, `Explicacao`, `Assuntos`, `Imagem`.
  */
 export function parseQuestionsCsv(csvText: string): QuestionImportResult {
-  const workbook = XLSX.read(csvText, { type: "string", raw: false });
-  const firstSheet = workbook.SheetNames[0];
-  if (!firstSheet) {
-    return { questions: [], issues: [] };
-  }
-
-  const matrix = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[firstSheet], {
-    header: 1,
-    blankrows: false,
-    defval: "",
-  });
+  const matrix = parseCsvMatrix(csvText);
 
   if (matrix.length <= 1) {
     return { questions: [], issues: [] };
@@ -151,14 +219,14 @@ export function parseQuestionsCsv(csvText: string): QuestionImportResult {
 
   const headerIndex = new Map<string, number>();
   (matrix[0] ?? []).forEach((cell, idx) => {
-    headerIndex.set(normalizeHeader(String(cell ?? "")), idx);
+    headerIndex.set(normalizeHeader(cell), idx);
   });
 
-  const getCell = (row: unknown[], ...aliases: string[]): string => {
+  const getCell = (row: string[], ...aliases: string[]): string => {
     for (const alias of aliases) {
       const idx = headerIndex.get(normalizeHeader(alias));
       if (idx !== undefined) {
-        return String(row[idx] ?? "").trim();
+        return (row[idx] ?? "").trim();
       }
     }
     return "";

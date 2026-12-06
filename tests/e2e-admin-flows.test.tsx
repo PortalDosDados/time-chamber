@@ -14,10 +14,18 @@ import { AdminQuestionsPage } from "@/pages/admin/AdminQuestionsPage";
 import { AdminReportsPage } from "@/pages/admin/AdminReportsPage";
 import { AdminStudentsPage } from "@/pages/admin/AdminStudentsPage";
 
-const { mockRpcCall, mockWriteFile } = vi.hoisted(() => ({
-  mockRpcCall: vi.fn(),
-  mockWriteFile: vi.fn(),
-}));
+const { mockRpcCall, mockToFile, mockWriteXlsxFile } = vi.hoisted(() => {
+  const toFile = vi.fn().mockResolvedValue(undefined);
+  return {
+    mockRpcCall: vi.fn(),
+    mockToFile: toFile,
+    mockWriteXlsxFile: vi.fn((rows?: unknown, options?: unknown) => {
+      void rows;
+      void options;
+      return { toFile };
+    }),
+  };
+});
 
 vi.mock("@/lib/supabase", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/supabase")>();
@@ -28,13 +36,9 @@ vi.mock("@/lib/supabase", async (importOriginal) => {
   };
 });
 
-vi.mock("xlsx", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("xlsx")>();
-  return {
-    ...actual,
-    writeFile: (...args: unknown[]) => mockWriteFile(...args),
-  };
-});
+vi.mock("write-excel-file/browser", () => ({
+  default: (rows: unknown, options: unknown) => mockWriteXlsxFile(rows, options),
+}));
 
 function renderAdminApp(initialEntries: string[]) {
   return render(
@@ -77,7 +81,8 @@ const ADMIN_USER = {
 describe("Fluxos E2E do Administrador", () => {
   beforeEach(() => {
     mockRpcCall.mockReset();
-    mockWriteFile.mockReset();
+    mockToFile.mockClear();
+    mockWriteXlsxFile.mockClear();
     window.localStorage.clear();
     vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.spyOn(window, "scrollTo").mockImplementation(() => {});
@@ -456,6 +461,7 @@ describe("Fluxos E2E do Administrador", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Exportar Excel/i }));
-    expect(mockWriteFile).toHaveBeenCalledTimes(1);
+    expect(mockWriteXlsxFile).toHaveBeenCalledTimes(1);
+    expect(mockToFile).toHaveBeenCalledWith("boletim-sala-do-templo.xlsx");
   });
 });
