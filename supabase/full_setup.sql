@@ -237,7 +237,7 @@ CREATE TRIGGER trg_knowledge_axes_updated_at
 -- >>> supabase\migrations\002_auth_and_rls.sql
 -- =============================================================================
 -- Sala do Templo (time-chamber) — 002_auth_and_rls.sql
--- RLS restritivo em todas as 13 tabelas + autenticacao e auto-cadastro via RPC
+-- RLS restritivo em todas as 13 tabelas + autenticacao via RPC (sem auto-cadastro)
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -359,68 +359,7 @@ REVOKE ALL ON FUNCTION public.private_generate_pin(INT) FROM PUBLIC;
 -- RPCs Publicas / Autenticadas de Acesso
 -- -----------------------------------------------------------------------------
 
--- 1. Auto-cadastro de estudante (sem e-mail/CPF) com emissao imediata de sessao
-CREATE OR REPLACE FUNCTION public.auth_register(
-  p_username TEXT,
-  p_display_name TEXT,
-  p_pin TEXT
-)
-RETURNS JSONB
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, extensions
-AS $fn$
-DECLARE
-  v_username TEXT := lower(trim(COALESCE(p_username, '')));
-  v_display_name TEXT := trim(COALESCE(p_display_name, ''));
-  v_pin TEXT := trim(COALESCE(p_pin, ''));
-  v_user public.users%ROWTYPE;
-  v_token TEXT;
-BEGIN
-  IF v_username !~ '^[a-z0-9][a-z0-9._-]{2,31}$' THEN
-    RAISE EXCEPTION 'VALIDATION_ERROR: Nome de usuário inválido. Use de 3 a 32 caracteres (letras minúsculas, números, ., _ ou -).';
-  END IF;
-
-  IF length(v_display_name) < 2 THEN
-    RAISE EXCEPTION 'VALIDATION_ERROR: Informe seu nome ou apelido (mínimo 2 caracteres).';
-  END IF;
-
-  IF length(v_pin) < 4 THEN
-    RAISE EXCEPTION 'VALIDATION_ERROR: O PIN deve ter pelo menos 4 caracteres.';
-  END IF;
-
-  IF EXISTS (SELECT 1 FROM public.users u WHERE lower(u.username) = v_username) THEN
-    RAISE EXCEPTION 'USERNAME_TAKEN: Este nome de usuário já está em uso. Escolha outro.';
-  END IF;
-
-  INSERT INTO public.users (username, display_name, password_hash, role, active)
-  VALUES (
-    v_username,
-    v_display_name,
-    extensions.crypt(v_pin, extensions.gen_salt('bf', 10)),
-    'STUDENT',
-    TRUE
-  )
-  RETURNING * INTO v_user;
-
-  v_token := encode(extensions.gen_random_bytes(32), 'hex');
-
-  INSERT INTO public.user_sessions (token, user_id, expires_at)
-  VALUES (v_token, v_user.id, now() + interval '7 days');
-
-  RETURN jsonb_build_object(
-    'token', v_token,
-    'user', jsonb_build_object(
-      'id', v_user.id,
-      'username', v_user.username,
-      'displayName', v_user.display_name,
-      'role', v_user.role
-    )
-  );
-END;
-$fn$;
-
--- 2. Login unico (Nome de usuario + PIN) com rate limit em login_attempts
+-- 1. Login unico (Nome de usuario + PIN) com rate limit em login_attempts
 CREATE OR REPLACE FUNCTION public.auth_login(p_username TEXT, p_pin TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -505,7 +444,7 @@ BEGIN
 END;
 $fn$;
 
--- 3. Restaurar sessao atual
+-- 2. Restaurar sessao atual
 CREATE OR REPLACE FUNCTION public.auth_me(p_token TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -528,7 +467,7 @@ BEGIN
 END;
 $fn$;
 
--- 4. Encerrar sessao
+-- 3. Encerrar sessao
 CREATE OR REPLACE FUNCTION public.auth_logout(p_token TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -543,7 +482,7 @@ BEGIN
 END;
 $fn$;
 
--- 5. Trocar o proprio PIN logado
+-- 4. Trocar o proprio PIN logado
 CREATE OR REPLACE FUNCTION public.auth_change_password(
   p_token TEXT,
   p_current_pin TEXT,
@@ -576,7 +515,7 @@ BEGIN
 END;
 $fn$;
 
--- 6. Reset de PIN de estudante pelo administrador
+-- 5. Reset de PIN de estudante pelo administrador
 CREATE OR REPLACE FUNCTION public.admin_reset_student_pin(
   p_token TEXT,
   p_student_id UUID
@@ -621,7 +560,6 @@ BEGIN
 END;
 $fn$;
 
-GRANT EXECUTE ON FUNCTION public.auth_register(TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.auth_login(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.auth_me(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.auth_logout(TEXT) TO anon, authenticated;
@@ -1975,7 +1913,61 @@ BEGIN
 END;
 $fn$;
 
--- 3. Gestao de Estudantes Auto-cadastrados
+-- 3. Gestao de Estudantes (criados pelo administrador)
+CREATE OR REPLACE FUNCTION public.admin_create_student(
+  p_token TEXT,
+  p_username TEXT,
+  p_display_name TEXT,
+  p_pin TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $fn$
+DECLARE
+  v_username TEXT := lower(trim(COALESCE(p_username, '')));
+  v_display_name TEXT := trim(COALESCE(p_display_name, ''));
+  v_pin TEXT := COALESCE(NULLIF(trim(COALESCE(p_pin, '')), ''), public.private_generate_pin(6));
+  v_user public.users%ROWTYPE;
+BEGIN
+  PERFORM public.private_require_admin(p_token);
+
+  IF v_username !~ '^[a-z0-9][a-z0-9._-]{2,31}$' THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: Nome de usuário inválido. Use de 3 a 32 caracteres (letras minúsculas, números, ., _ ou -).';
+  END IF;
+
+  IF length(v_display_name) < 2 THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: Informe o nome ou apelido do estudante (mínimo 2 caracteres).';
+  END IF;
+
+  IF length(v_pin) < 4 THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: O PIN deve ter pelo menos 4 caracteres.';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM public.users u WHERE lower(u.username) = v_username) THEN
+    RAISE EXCEPTION 'USERNAME_TAKEN: Este nome de usuário já está em uso. Escolha outro.';
+  END IF;
+
+  INSERT INTO public.users (username, display_name, password_hash, role, active)
+  VALUES (
+    v_username,
+    v_display_name,
+    extensions.crypt(v_pin, extensions.gen_salt('bf', 10)),
+    'STUDENT',
+    TRUE
+  )
+  RETURNING * INTO v_user;
+
+  RETURN jsonb_build_object(
+    'id', v_user.id,
+    'username', v_user.username,
+    'displayName', v_user.display_name,
+    'tempPin', v_pin
+  );
+END;
+$fn$;
+
 CREATE OR REPLACE FUNCTION public.admin_list_students(p_token TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -2636,6 +2628,7 @@ GRANT EXECUTE ON FUNCTION public.admin_delete_axis(TEXT, UUID) TO anon, authenti
 GRANT EXECUTE ON FUNCTION public.admin_get_axis_detail(TEXT, UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_upsert_topic(TEXT, UUID, UUID, UUID, TEXT, TEXT, INT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_topic(TEXT, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_create_student(TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_list_students(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_toggle_student_active(TEXT, UUID, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_student(TEXT, UUID) TO anon, authenticated;

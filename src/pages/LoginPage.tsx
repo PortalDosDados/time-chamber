@@ -1,13 +1,4 @@
-import {
-  Clock,
-  Eye,
-  EyeOff,
-  LockKeyhole,
-  ShieldCheck,
-  UserCheck,
-  UserPlus,
-  AtSign,
-} from "lucide-react";
+import { AtSign, Clock, Eye, EyeOff, LockKeyhole, ShieldCheck } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { z } from "zod";
@@ -16,55 +7,27 @@ import { LoadingState } from "@/components/LoadingState";
 import { useAuth } from "@/contexts/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
 
-const USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{2,31}$/;
-
 const loginFormSchema = z.object({
   username: z.string().trim().min(3, "Informe seu nome de usuário."),
   pin: z.string().trim().min(4, "Informe seu PIN com pelo menos 4 caracteres."),
 });
 
-const registerFormSchema = z
-  .object({
-    displayName: z.string().trim().min(2, "Informe seu nome ou apelido (mínimo 2 caracteres)."),
-    username: z
-      .string()
-      .trim()
-      .toLowerCase()
-      .regex(
-        USERNAME_REGEX,
-        "O usuário deve ter entre 3 e 32 caracteres (letras minúsculas, números, '.', '_' ou '-').",
-      ),
-    pin: z.string().trim().min(4, "Escolha um PIN com pelo menos 4 caracteres."),
-    confirmPin: z.string().trim().min(4, "Confirme o PIN escolhido."),
-  })
-  .refine((data) => data.pin === data.confirmPin, {
-    message: "Os PINs informados não conferem.",
-    path: ["confirmPin"],
-  });
-
 function formatAuthError(rawMessage: string): string {
   if (/^INVALID_CREDENTIALS\b/i.test(rawMessage)) {
     return "Nome de usuário ou PIN inválidos.";
   }
-  if (/^USERNAME_TAKEN\b/i.test(rawMessage)) {
-    return "Este nome de usuário já está em uso. Escolha outro.";
-  }
 
   return (
-    rawMessage.replace(/^[A-Z_]+:\s*/u, "").trim() || "Não foi possível continuar. Tente novamente."
+    rawMessage.replace(/^[A-Z_]+:\s*/u, "").trim() || "Não foi possível entrar. Tente novamente."
   );
 }
 
 export function LoginPage() {
-  const { user, isLoading, login, register } = useAuth();
+  const { user, isLoading, login } = useAuth();
   const navigate = useNavigate();
 
-  const [mode, setMode] = useState<"login" | "register">("login");
-
   const [username, setUsername] = useState("");
-  const [displayName, setDisplayName] = useState("");
   const [pin, setPin] = useState("");
-  const [confirmPin, setConfirmPin] = useState("");
   const [showPin, setShowPin] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -81,42 +44,11 @@ export function LoginPage() {
     return <Navigate to={user.role === "ADMIN" ? "/admin" : "/aluno"} replace />;
   }
 
-  const switchMode = (nextMode: "login" | "register") => {
-    setMode(nextMode);
-    setErrorMessage(null);
-  };
-
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMessage(null);
 
-    if (mode === "login") {
-      const parsed = loginFormSchema.safeParse({ username, pin });
-      if (!parsed.success) {
-        setErrorMessage(parsed.error.issues[0]?.message ?? "Dados inválidos.");
-        return;
-      }
-
-      setSubmitting(true);
-      try {
-        const loggedUser = await login(parsed.data.username, parsed.data.pin);
-        navigate(loggedUser.role === "ADMIN" ? "/admin" : "/aluno", { replace: true });
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : "Não foi possível entrar. Tente novamente.";
-        setErrorMessage(formatAuthError(message));
-      } finally {
-        setSubmitting(false);
-      }
-      return;
-    }
-
-    const parsed = registerFormSchema.safeParse({
-      displayName,
-      username,
-      pin,
-      confirmPin,
-    });
+    const parsed = loginFormSchema.safeParse({ username, pin });
     if (!parsed.success) {
       setErrorMessage(parsed.error.issues[0]?.message ?? "Dados inválidos.");
       return;
@@ -124,14 +56,11 @@ export function LoginPage() {
 
     setSubmitting(true);
     try {
-      const createdUser = await register(
-        parsed.data.username,
-        parsed.data.displayName,
-        parsed.data.pin,
-      );
-      navigate(createdUser.role === "ADMIN" ? "/admin" : "/aluno", { replace: true });
+      const loggedUser = await login(parsed.data.username, parsed.data.pin);
+      navigate(loggedUser.role === "ADMIN" ? "/admin" : "/aluno", { replace: true });
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Não foi possível concluir o cadastro.";
+      const message =
+        err instanceof Error ? err.message : "Não foi possível entrar. Tente novamente.";
       setErrorMessage(formatAuthError(message));
     } finally {
       setSubmitting(false);
@@ -151,41 +80,6 @@ export function LoginPage() {
           </div>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Modo de acesso"
-          className="mt-6 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "login"}
-            onClick={() => switchMode("login")}
-            className={`inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition ${
-              mode === "login"
-                ? "bg-white text-slate-900 shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <UserCheck className="h-4 w-4" aria-hidden="true" />
-            Entrar
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "register"}
-            onClick={() => switchMode("register")}
-            className={`inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition ${
-              mode === "register"
-                ? "bg-white text-slate-900 shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <UserPlus className="h-4 w-4" aria-hidden="true" />
-            Criar Conta
-          </button>
-        </div>
-
         {!isSupabaseConfigured ? (
           <Banner
             variant="warning"
@@ -197,26 +91,7 @@ export function LoginPage() {
 
         {errorMessage ? <Banner variant="error" message={errorMessage} className="mt-5" /> : null}
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4" noValidate>
-          {mode === "register" ? (
-            <div>
-              <label htmlFor="display-name" className="block text-sm font-medium text-slate-700">
-                Nome ou Apelido
-              </label>
-              <input
-                id="display-name"
-                name="displayName"
-                type="text"
-                autoComplete="name"
-                placeholder="Ex.: Ana Clara"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:ring-2 focus:ring-amber-200 focus:outline-none"
-                disabled={submitting}
-              />
-            </div>
-          ) : null}
-
+        <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
           <div>
             <label htmlFor="username" className="block text-sm font-medium text-slate-700">
               Nome de Usuário
@@ -238,16 +113,11 @@ export function LoginPage() {
                 disabled={submitting}
               />
             </div>
-            {mode === "register" ? (
-              <p className="mt-1 text-xs text-slate-500">
-                De 3 a 32 caracteres: letras minúsculas, números, ponto, traço ou underline.
-              </p>
-            ) : null}
           </div>
 
           <div>
             <label htmlFor="pin" className="block text-sm font-medium text-slate-700">
-              {mode === "register" ? "Escolha um PIN" : "PIN de Acesso"}
+              PIN de Acesso
             </label>
             <div className="relative mt-1.5">
               <LockKeyhole
@@ -258,8 +128,8 @@ export function LoginPage() {
                 id="pin"
                 name="pin"
                 type={showPin ? "text" : "password"}
-                autoComplete={mode === "register" ? "new-password" : "current-password"}
-                placeholder="Mínimo 4 caracteres"
+                autoComplete="current-password"
+                placeholder="Digite seu PIN"
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-10 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:ring-2 focus:ring-amber-200 focus:outline-none"
@@ -281,45 +151,20 @@ export function LoginPage() {
             </div>
           </div>
 
-          {mode === "register" ? (
-            <div>
-              <label htmlFor="confirm-pin" className="block text-sm font-medium text-slate-700">
-                Confirmar PIN
-              </label>
-              <input
-                id="confirm-pin"
-                name="confirmPin"
-                type={showPin ? "text" : "password"}
-                autoComplete="new-password"
-                placeholder="Repita seu PIN"
-                value={confirmPin}
-                onChange={(e) => setConfirmPin(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:ring-2 focus:ring-amber-200 focus:outline-none"
-                disabled={submitting}
-              />
-            </div>
-          ) : null}
-
           <button
             type="submit"
             disabled={submitting}
             className="w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {submitting
-              ? mode === "register"
-                ? "Criando conta..."
-                : "Entrando..."
-              : mode === "register"
-                ? "Criar conta e entrar"
-                : "Entrar na Sala do Templo"}
+            {submitting ? "Entrando..." : "Entrar na Sala do Templo"}
           </button>
         </form>
 
         <div className="mt-6 flex items-start gap-2 rounded-xl bg-slate-50 px-3.5 py-3 text-xs text-slate-600">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
           <p>
-            Plataforma privada sem coleta de e-mail, CPF ou telefone. Guarde seu nome de usuário e
-            PIN com segurança.
+            Acesso privado sem coleta de e-mail, CPF ou telefone. Caso ainda não tenha conta ou
+            esqueça seu PIN, solicite ao administrador.
           </p>
         </div>
       </section>

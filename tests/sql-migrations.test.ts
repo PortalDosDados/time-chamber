@@ -87,10 +87,11 @@ describe("Migrations e RPCs SQL do Supabase — invariantes", () => {
     expect(startAttemptBody).not.toMatch(/\bis_correct\b/i);
   });
 
-  it("contém todas as RPCs obrigatórias de auto-cadastro, eixos, estudante e administrador", () => {
+  it("contém todas as RPCs obrigatórias de autenticação, eixos, estudante e administrador (sem auto-cadastro público)", () => {
     const combinedRpcs = `${authRlsSql}\n${domainRpcsSql}`;
+    expect(combinedRpcs).not.toContain("auth_register(");
+
     const requiredFunctions = [
-      "auth_register",
       "auth_login",
       "auth_me",
       "auth_logout",
@@ -113,6 +114,7 @@ describe("Migrations e RPCs SQL do Supabase — invariantes", () => {
       "admin_get_axis_detail",
       "admin_upsert_topic",
       "admin_delete_topic",
+      "admin_create_student",
       "admin_list_students",
       "admin_toggle_student_active",
       "admin_delete_student",

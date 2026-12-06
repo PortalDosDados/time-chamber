@@ -1,10 +1,31 @@
-import { KeyRound, Search, Trash2, Users } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { KeyRound, Search, Trash2, UserPlus, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { z } from "zod";
 import { Banner } from "@/components/Banner";
 import { EmptyState, LoadingState } from "@/components/LoadingState";
 import { useToast } from "@/contexts/ToastContext";
 import { rpcCall } from "@/lib/supabase";
 import type { AdminStudentSummary, StudentPinResetResult } from "@/types/domain";
+
+const USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{2,31}$/;
+
+const createStudentSchema = z.object({
+  displayName: z.string().trim().min(2, "Informe o nome ou apelido (mínimo 2 caracteres)."),
+  username: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(
+      USERNAME_REGEX,
+      "O usuário deve ter entre 3 e 32 caracteres (letras minúsculas, números, '.', '_' ou '-').",
+    ),
+  pin: z
+    .string()
+    .trim()
+    .refine((val) => val.length === 0 || val.length >= 4, {
+      message: "O PIN opcional deve ter pelo menos 4 caracteres.",
+    }),
+});
 
 export function AdminStudentsPage() {
   const { showToast } = useToast();
@@ -13,6 +34,12 @@ export function AdminStudentsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
+
+  const [newDisplayName, setNewDisplayName] = useState("");
+  const [newUsername, setNewUsername] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [creating, setCreating] = useState(false);
+
   const [credentialBanner, setCredentialBanner] = useState<StudentPinResetResult | null>(null);
 
   const loadData = useCallback(async () => {
@@ -40,6 +67,52 @@ export function AdminStudentsPage() {
         s.displayName.toLowerCase().includes(query) || s.username.toLowerCase().includes(query),
     );
   }, [students, searchTerm]);
+
+  const handleCreateStudent = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    const parsed = createStudentSchema.safeParse({
+      displayName: newDisplayName,
+      username: newUsername,
+      pin: newPin,
+    });
+
+    if (!parsed.success) {
+      showToast({
+        type: "error",
+        message: parsed.error.issues[0]?.message ?? "Dados inválidos.",
+      });
+      return;
+    }
+
+    setCreating(true);
+    try {
+      const created = await rpcCall<StudentPinResetResult>("admin_create_student", {
+        p_username: parsed.data.username,
+        p_display_name: parsed.data.displayName,
+        p_pin: parsed.data.pin || null,
+      });
+      setCredentialBanner(created);
+      setNewDisplayName("");
+      setNewUsername("");
+      setNewPin("");
+      showToast({
+        type: "success",
+        message: `Estudante @${created.username} cadastrado.`,
+      });
+      await loadData();
+    } catch (err) {
+      showToast({
+        type: "error",
+        message:
+          err instanceof Error
+            ? err.message.replace(/^[A-Z_]+:\s*/u, "")
+            : "Erro ao cadastrar estudante.",
+      });
+    } finally {
+      setCreating(false);
+    }
+  };
 
   const handleResetPin = async (student: AdminStudentSummary) => {
     try {
@@ -96,8 +169,8 @@ export function AdminStudentsPage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Estudantes</h1>
         <p className="text-sm text-slate-600">
-          Contas criadas via auto-cadastro. Acompanhe os eixos inscritos, ative/desative acessos ou
-          redefina o PIN quando necessário.
+          Cadastre estudantes com usuário e PIN inicial (sem e-mail ou CPF), acompanhe os eixos
+          inscritos e redefina PINs quando necessário.
         </p>
       </div>
 
@@ -106,11 +179,75 @@ export function AdminStudentsPage() {
       {credentialBanner ? (
         <Banner
           variant="info"
-          title={`PIN temporário gerado para ${credentialBanner.displayName}`}
-          message={`Usuário: @${credentialBanner.username} | PIN temporário: ${credentialBanner.tempPin}`}
+          title={`Credenciais de acesso para ${credentialBanner.displayName}`}
+          message={`Usuário: @${credentialBanner.username} | PIN: ${credentialBanner.tempPin}`}
           onClose={() => setCredentialBanner(null)}
         />
       ) : null}
+
+      <form
+        onSubmit={handleCreateStudent}
+        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+      >
+        <h2 className="text-base font-semibold text-slate-900">Novo Estudante</h2>
+        <div className="mt-4 grid gap-4 sm:grid-cols-4">
+          <div className="sm:col-span-2">
+            <label
+              htmlFor="student-display-name"
+              className="block text-xs font-medium text-slate-600"
+            >
+              Nome ou Apelido *
+            </label>
+            <input
+              id="student-display-name"
+              type="text"
+              placeholder="Ex.: Ana Clara"
+              value={newDisplayName}
+              onChange={(e) => setNewDisplayName(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="student-username" className="block text-xs font-medium text-slate-600">
+              Nome de Usuário *
+            </label>
+            <input
+              id="student-username"
+              type="text"
+              placeholder="Ex.: ana.clara"
+              value={newUsername}
+              onChange={(e) => setNewUsername(e.target.value.toLowerCase())}
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm lowercase placeholder:normal-case"
+            />
+          </div>
+          <div>
+            <label htmlFor="student-pin" className="block text-xs font-medium text-slate-600">
+              PIN inicial (opcional)
+            </label>
+            <input
+              id="student-pin"
+              type="text"
+              placeholder="Vazio = gerar 6 dígitos"
+              value={newPin}
+              onChange={(e) => setNewPin(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+        </div>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-slate-500">
+            Usuário: 3 a 32 caracteres (minúsculas, números, ponto, traço ou underline).
+          </p>
+          <button
+            type="submit"
+            disabled={creating}
+            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+          >
+            <UserPlus className="h-4 w-4" aria-hidden="true" />
+            {creating ? "Cadastrando..." : "Cadastrar estudante"}
+          </button>
+        </div>
+      </form>
 
       <div className="relative">
         <Search
@@ -131,8 +268,8 @@ export function AdminStudentsPage() {
       ) : filteredStudents.length === 0 ? (
         <EmptyState
           icon={Users}
-          title="Nenhum estudante encontrado"
-          description="Estudantes podem criar sua própria conta na tela inicial em Criar Conta."
+          title="Nenhum estudante cadastrado"
+          description="Use o formulário acima para criar a conta do estudante e gerar seu PIN inicial."
         />
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">

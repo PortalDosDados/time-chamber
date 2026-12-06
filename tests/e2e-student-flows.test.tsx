@@ -78,11 +78,11 @@ describe("Fluxos E2E do Estudante", () => {
     vi.restoreAllMocks();
   });
 
-  it("permite auto-cadastro, inscrição livre em Eixo publicado e bloqueia acesso a /admin", async () => {
+  it("autentica estudante cadastrado pelo admin, permite inscrição livre em Eixo e bloqueia acesso a /admin", async () => {
     let enrolled = false;
 
     mockRpcCall.mockImplementation(async (fnName: string) => {
-      if (fnName === "auth_register") {
+      if (fnName === "auth_login") {
         return { token: "student-token", user: STUDENT_USER };
       }
       if (fnName === "auth_me") {
@@ -145,20 +145,13 @@ describe("Fluxos E2E do Estudante", () => {
 
     const firstRender = renderStudentApp(["/login"]);
 
-    fireEvent.click(screen.getByRole("tab", { name: /Criar Conta/i }));
-    fireEvent.change(screen.getByLabelText(/Nome ou Apelido/i), {
-      target: { value: "Ana Clara" },
-    });
     fireEvent.change(screen.getByLabelText(/Nome de Usuário/i), {
       target: { value: "ana.clara" },
     });
-    fireEvent.change(screen.getByLabelText(/^Escolha um PIN$/i), {
+    fireEvent.change(screen.getByLabelText(/PIN de Acesso/i), {
       target: { value: "739104" },
     });
-    fireEvent.change(screen.getByLabelText(/Confirmar PIN/i), {
-      target: { value: "739104" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /Criar conta e entrar/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Entrar na Sala do Templo/i }));
 
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: /Meus Eixos de Conhecimento/i })).toBeTruthy();

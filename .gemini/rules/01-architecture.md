@@ -8,7 +8,7 @@
 - `src/lib/{grading,diagnostics,shuffle}.ts`: motores puros de cálculo de notas, diagnóstico hierárquico e embaralhamento.
 - `src/lib/importers/`: `questions.ts` (JSON/CSV/Excel de questões).
 - `src/lib/exporters/`: `grades-excel.ts` (exportação `.xlsx`/`.csv` de boletim por eixo).
-- `src/contexts/`: `AuthContext.tsx` (sessão via `localStorage`, `auth_login`, `auth_register` e `auth_me`).
+- `src/contexts/`: `AuthContext.tsx` (sessão via `localStorage`, `auth_login` e `auth_me`).
 - `src/components/`: componentes reutilizáveis (ex.: `MarkdownContent.tsx`, `DiagnosticsView.tsx`, `Banner.tsx`).
 - `src/pages/`: `LoginPage.tsx`, `admin/*` (`/#/admin/*` com `AdminAxesPage.tsx`, `AdminAxisDetailPage.tsx`) e `aluno/*` (`/#/aluno/*` com `StudentAxisPage.tsx`).
 - `tests/`: suítes Vitest para motores puros, invariantes SQL e fluxos E2E.

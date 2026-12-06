@@ -3,7 +3,7 @@
 ## Privacidade & LGPD (`DIRETRIZ`)
 
 - `NUNCA` coletar ou armazenar e-mail, CPF, telefone ou data de nascimento.
-- `SEMPRE` permitir auto-cadastro de alunos exclusivamente via RPC `auth_register(p_username, p_display_name, p_pin)` sem coleta de dados pessoais sensíveis.
+- `NUNCA` criar auto-cadastro público; contas de estudantes são criadas exclusivamente pelo administrador via RPC `admin_create_student(p_token, p_username, p_display_name, p_pin)` sem coleta de dados pessoais sensíveis.
 - `SEMPRE` manter `users.username` e `users.display_name` legíveis no Table Editor do Supabase e no painel `/#/admin/alunos`.
 - `SEMPRE` armazenar `password_hash` via `bcrypt` (`pgcrypto` / `crypt()`), nunca PIN em texto plano no banco.
 

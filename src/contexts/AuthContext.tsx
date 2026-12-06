@@ -14,7 +14,6 @@ interface AuthContextValue {
   user: SessionUser | null;
   isLoading: boolean;
   login: (username: string, pin: string) => Promise<SessionUser>;
-  register: (username: string, displayName: string, pin: string) => Promise<SessionUser>;
   logout: () => Promise<void>;
   changePassword: (currentPin: string, newPin: string) => Promise<void>;
 }
@@ -84,25 +83,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return session.user;
   }, []);
 
-  const register = useCallback(
-    async (username: string, displayName: string, pin: string): Promise<SessionUser> => {
-      const session = await rpcCall<AuthSession>(
-        "auth_register",
-        {
-          p_username: username.trim().toLowerCase(),
-          p_display_name: displayName.trim(),
-          p_pin: pin.trim(),
-        },
-        { skipAuthToken: true },
-      );
-
-      setStoredSessionToken(session.token);
-      setUser(session.user);
-      return session.user;
-    },
-    [],
-  );
-
   const logout = useCallback(async (): Promise<void> => {
     const token = getStoredSessionToken();
     clearStoredSessionToken();
@@ -127,7 +107,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, login, register, logout, changePassword }}>
+    <AuthContext.Provider value={{ user, isLoading, login, logout, changePassword }}>
       {children}
     </AuthContext.Provider>
   );

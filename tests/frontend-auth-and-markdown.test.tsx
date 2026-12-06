@@ -33,13 +33,13 @@ function renderLogin() {
   );
 }
 
-describe("Frontend — LoginPage (Entrar + Criar Conta) e MarkdownContent", () => {
+describe("Frontend — LoginPage (sem auto-cadastro) e MarkdownContent", () => {
   beforeEach(() => {
     mockRpcCall.mockReset();
     window.localStorage.clear();
   });
 
-  it("faz login por nome de usuário sem coletar e-mail e redireciona", async () => {
+  it("faz login por nome de usuário sem coletar e-mail nem exibir auto-cadastro e redireciona", async () => {
     mockRpcCall.mockResolvedValueOnce({
       token: "tok-123",
       user: {
@@ -54,6 +54,7 @@ describe("Frontend — LoginPage (Entrar + Criar Conta) e MarkdownContent", () =
 
     expect(screen.getByRole("heading", { name: /Sala do Templo/i })).toBeTruthy();
     expect(screen.queryByPlaceholderText(/e-mail/i)).toBeNull();
+    expect(screen.queryByRole("tab", { name: /Criar Conta/i })).toBeNull();
 
     fireEvent.change(screen.getByLabelText(/Nome de Usuário/i), {
       target: { value: "MARIA.SILVA" },
@@ -67,49 +68,6 @@ describe("Frontend — LoginPage (Entrar + Criar Conta) e MarkdownContent", () =
       expect(mockRpcCall).toHaveBeenCalledWith(
         "auth_login",
         { p_username: "maria.silva", p_pin: "123456" },
-        { skipAuthToken: true },
-      );
-      expect(screen.getByText("Área do Estudante")).toBeTruthy();
-    });
-  });
-
-  it("permite auto-cadastro na aba Criar Conta via auth_register e redireciona para /aluno", async () => {
-    mockRpcCall.mockResolvedValueOnce({
-      token: "tok-reg",
-      user: {
-        id: "u-2",
-        username: "ana.clara",
-        displayName: "Ana Clara",
-        role: "STUDENT",
-      },
-    });
-
-    renderLogin();
-
-    fireEvent.click(screen.getByRole("tab", { name: /Criar Conta/i }));
-
-    fireEvent.change(screen.getByLabelText(/Nome ou Apelido/i), {
-      target: { value: "Ana Clara" },
-    });
-    fireEvent.change(screen.getByLabelText(/Nome de Usuário/i), {
-      target: { value: "Ana.Clara" },
-    });
-    fireEvent.change(screen.getByLabelText(/^Escolha um PIN$/i), {
-      target: { value: "987654" },
-    });
-    fireEvent.change(screen.getByLabelText(/Confirmar PIN/i), {
-      target: { value: "987654" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /Criar conta e entrar/i }));
-
-    await waitFor(() => {
-      expect(mockRpcCall).toHaveBeenCalledWith(
-        "auth_register",
-        {
-          p_username: "ana.clara",
-          p_display_name: "Ana Clara",
-          p_pin: "987654",
-        },
         { skipAuthToken: true },
       );
       expect(screen.getByText("Área do Estudante")).toBeTruthy();

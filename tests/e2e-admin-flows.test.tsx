@@ -241,21 +241,33 @@ describe("Fluxos E2E do Administrador", () => {
     });
   });
 
-  it("gerencia estudantes auto-cadastrados e redefine PIN com exibição imediata", async () => {
+  it("cadastra novo estudante pelo painel, exibe credenciais e redefine PIN", async () => {
     window.localStorage.setItem("sala_do_templo_session_token", "admin-token");
-    mockRpcCall.mockImplementation(async (fnName: string) => {
+    let created = false;
+    mockRpcCall.mockImplementation(async (fnName: string, params?: Record<string, unknown>) => {
       if (fnName === "auth_me") return { user: ADMIN_USER };
       if (fnName === "admin_list_students") {
-        return [
-          {
-            id: "stu-1",
-            username: "ana.clara",
-            displayName: "Ana Clara",
-            active: true,
-            createdAt: "2026-04-01T10:00:00Z",
-            axes: [{ id: "ax-1", code: "LOG-01", name: "Lógica de Programação" }],
-          },
-        ];
+        return created
+          ? [
+              {
+                id: "stu-1",
+                username: "ana.clara",
+                displayName: "Ana Clara",
+                active: true,
+                createdAt: "2026-04-01T10:00:00Z",
+                axes: [{ id: "ax-1", code: "LOG-01", name: "Lógica de Programação" }],
+              },
+            ]
+          : [];
+      }
+      if (fnName === "admin_create_student") {
+        created = true;
+        return {
+          id: "stu-1",
+          username: String(params?.p_username ?? "ana.clara"),
+          displayName: String(params?.p_display_name ?? "Ana Clara"),
+          tempPin: String(params?.p_pin ?? "482910"),
+        };
       }
       if (fnName === "admin_reset_student_pin") {
         return {
@@ -271,14 +283,31 @@ describe("Fluxos E2E do Administrador", () => {
     renderAdminApp(["/admin/alunos"]);
 
     await waitFor(() => {
-      expect(screen.getByText("@ana.clara")).toBeTruthy();
+      expect(screen.getByRole("heading", { name: /Novo Estudante/i })).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Nome ou Apelido/i), {
+      target: { value: "Ana Clara" },
+    });
+    fireEvent.change(screen.getByLabelText(/Nome de Usuário/i), {
+      target: { value: "ana.clara" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Cadastrar estudante/i }));
+
+    await waitFor(() => {
+      expect(mockRpcCall).toHaveBeenCalledWith("admin_create_student", {
+        p_username: "ana.clara",
+        p_display_name: "Ana Clara",
+        p_pin: null,
+      });
+      expect(screen.getByText(/Usuário: @ana\.clara \| PIN: 482910/i)).toBeTruthy();
       expect(screen.getByText("Lógica de Programação")).toBeTruthy();
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Reset PIN/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/PIN temporário: 839201/i)).toBeTruthy();
+      expect(screen.getByText(/Usuário: @ana\.clara \| PIN: 839201/i)).toBeTruthy();
     });
   });
 

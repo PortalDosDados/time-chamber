@@ -3,7 +3,7 @@
 ## Escopo (`DIRETRIZ`)
 
 - Plataforma web responsiva e independente de estudos, exercícios e avaliações por **Eixos de Conhecimento** (`Sala do Templo`), repositório `time-chamber`, preparada para hospedagem estática (GitHub Pages quando pública) com backend PostgreSQL, RPCs e Storage no Supabase.
-- Autenticação LGPD-friendly sem e-mail (`username` + PIN com auto-cadastro), inscrição livre em eixos publicados, correção server-side, média aritmética simples (corte padrão `7.0`), diagnóstico hierárquico por tópicos e importação de questões em lote (JSON/CSV/Excel).
+- Autenticação LGPD-friendly sem e-mail (`username` + PIN) com contas de estudantes criadas exclusivamente pelo administrador, inscrição livre em eixos publicados, correção server-side, média aritmética simples (corte padrão `7.0`), diagnóstico hierárquico por tópicos e importação de questões em lote (JSON/CSV/Excel).
 
 ## Runtime & Ferramentas
 

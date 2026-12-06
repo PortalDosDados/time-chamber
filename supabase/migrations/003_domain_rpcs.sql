@@ -1344,7 +1344,61 @@ BEGIN
 END;
 $fn$;
 
--- 3. Gestao de Estudantes Auto-cadastrados
+-- 3. Gestao de Estudantes (criados pelo administrador)
+CREATE OR REPLACE FUNCTION public.admin_create_student(
+  p_token TEXT,
+  p_username TEXT,
+  p_display_name TEXT,
+  p_pin TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $fn$
+DECLARE
+  v_username TEXT := lower(trim(COALESCE(p_username, '')));
+  v_display_name TEXT := trim(COALESCE(p_display_name, ''));
+  v_pin TEXT := COALESCE(NULLIF(trim(COALESCE(p_pin, '')), ''), public.private_generate_pin(6));
+  v_user public.users%ROWTYPE;
+BEGIN
+  PERFORM public.private_require_admin(p_token);
+
+  IF v_username !~ '^[a-z0-9][a-z0-9._-]{2,31}$' THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: Nome de usuário inválido. Use de 3 a 32 caracteres (letras minúsculas, números, ., _ ou -).';
+  END IF;
+
+  IF length(v_display_name) < 2 THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: Informe o nome ou apelido do estudante (mínimo 2 caracteres).';
+  END IF;
+
+  IF length(v_pin) < 4 THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: O PIN deve ter pelo menos 4 caracteres.';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM public.users u WHERE lower(u.username) = v_username) THEN
+    RAISE EXCEPTION 'USERNAME_TAKEN: Este nome de usuário já está em uso. Escolha outro.';
+  END IF;
+
+  INSERT INTO public.users (username, display_name, password_hash, role, active)
+  VALUES (
+    v_username,
+    v_display_name,
+    extensions.crypt(v_pin, extensions.gen_salt('bf', 10)),
+    'STUDENT',
+    TRUE
+  )
+  RETURNING * INTO v_user;
+
+  RETURN jsonb_build_object(
+    'id', v_user.id,
+    'username', v_user.username,
+    'displayName', v_user.display_name,
+    'tempPin', v_pin
+  );
+END;
+$fn$;
+
 CREATE OR REPLACE FUNCTION public.admin_list_students(p_token TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -2005,6 +2059,7 @@ GRANT EXECUTE ON FUNCTION public.admin_delete_axis(TEXT, UUID) TO anon, authenti
 GRANT EXECUTE ON FUNCTION public.admin_get_axis_detail(TEXT, UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_upsert_topic(TEXT, UUID, UUID, UUID, TEXT, TEXT, INT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_topic(TEXT, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_create_student(TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_list_students(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_toggle_student_active(TEXT, UUID, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_student(TEXT, UUID) TO anon, authenticated;
