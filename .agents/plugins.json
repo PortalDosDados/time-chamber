@@ -1,0 +1,8 @@
+{
+  "entries": [
+    {
+      "path": "~/.gemini/config/plugins",
+      "include_only": ["supabase", "modern-web-guidance-plugin", "chrome-devtools-plugin"]
+    }
+  ]
+}

@@ -1,0 +1,179 @@
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL?.trim() ?? "";
+const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() ?? "";
+
+export const STORAGE_BUCKET =
+  import.meta.env.VITE_SUPABASE_STORAGE_BUCKET?.trim() || "question-images";
+
+export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+
+export const supabase: SupabaseClient | null = isSupabaseConfigured
+  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    })
+  : null;
+
+const SESSION_TOKEN_STORAGE_KEY = "sala_do_templo_session_token";
+
+let sessionExpiredHandler: (() => void) | null = null;
+
+export function getStoredSessionToken(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
+  try {
+    return window.localStorage.getItem(SESSION_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredSessionToken(token: string): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+
+  window.localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, token);
+}
+
+export function clearStoredSessionToken(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+
+  window.localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+}
+
+export function registerSessionExpiredHandler(cb: (() => void) | null): void {
+  sessionExpiredHandler = cb;
+}
+
+export class RpcError extends Error {
+  readonly code?: string;
+  readonly isAuthError: boolean;
+
+  constructor(message: string, options?: { code?: string; isAuthError?: boolean }) {
+    super(message);
+    this.name = "RpcError";
+    this.code = options?.code;
+    this.isAuthError = Boolean(options?.isAuthError);
+  }
+}
+
+const AUTH_ERROR_MARKERS = ["SESSION_EXPIRED", "AUTH_REQUIRED", "INVALID_SESSION", "UNAUTHORIZED"];
+
+function isAuthenticationFailure(message: string, code?: string): boolean {
+  const normalized = `${code ?? ""} ${message}`.toUpperCase();
+  return AUTH_ERROR_MARKERS.some((marker) => normalized.includes(marker));
+}
+
+export interface RpcCallOptions {
+  skipAuthToken?: boolean;
+}
+
+export async function rpcCall<T>(
+  fnName: string,
+  params: Record<string, unknown> = {},
+  options?: RpcCallOptions,
+): Promise<T> {
+  if (!supabase) {
+    throw new RpcError(
+      "Supabase não configurado. Defina VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY.",
+      { code: "SUPABASE_NOT_CONFIGURED", isAuthError: false },
+    );
+  }
+
+  const payload: Record<string, unknown> = { ...params };
+
+  if (!options?.skipAuthToken) {
+    const token = getStoredSessionToken();
+    if (!token) {
+      clearStoredSessionToken();
+      sessionExpiredHandler?.();
+      throw new RpcError("Sessão não encontrada. Faça login novamente.", {
+        code: "AUTH_REQUIRED",
+        isAuthError: true,
+      });
+    }
+    payload.p_token = token;
+  }
+
+  const { data, error } = await supabase.rpc(fnName, payload);
+
+  if (error) {
+    const authFailure = isAuthenticationFailure(error.message, error.code);
+    if (authFailure) {
+      clearStoredSessionToken();
+      sessionExpiredHandler?.();
+    }
+    throw new RpcError(error.message, {
+      code: error.code,
+      isAuthError: authFailure,
+    });
+  }
+
+  return data as T;
+}
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+export async function uploadQuestionImage(file: File): Promise<string> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new RpcError(
+      "Supabase não configurado. Defina VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY.",
+      { code: "SUPABASE_NOT_CONFIGURED", isAuthError: false },
+    );
+  }
+
+  const token = getStoredSessionToken();
+  if (!token) {
+    throw new RpcError("Sessão expirada. Faça login novamente.", {
+      code: "AUTH_REQUIRED",
+      isAuthError: true,
+    });
+  }
+
+  if (!ALLOWED_IMAGE_MIME_TYPES.has(file.type)) {
+    throw new Error("Formato inválido. Envie PNG, JPG, WEBP ou GIF.");
+  }
+
+  if (file.size > MAX_IMAGE_BYTES) {
+    throw new Error("A imagem ultrapassa o limite máximo de 5 MB.");
+  }
+
+  const sanitizedName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-60);
+  const objectPath = `questions/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${sanitizedName}`;
+
+  const uploadClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+    global: {
+      headers: {
+        "x-session-token": token,
+      },
+    },
+  });
+
+  const { error } = await uploadClient.storage.from(STORAGE_BUCKET).upload(objectPath, file, {
+    cacheControl: "3600",
+    upsert: false,
+    contentType: file.type,
+  });
+
+  if (error) {
+    throw new Error(`Falha ao enviar imagem: ${error.message}`);
+  }
+
+  const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(objectPath);
+  return data.publicUrl;
+}

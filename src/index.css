@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --chamber-bg: #f8fafc;
+  --chamber-surface: #ffffff;
+  --chamber-ink: #0f172a;
+  --chamber-accent: #d97706;
+  --chamber-accent-soft: #fef3c7;
+}
+
+body {
+  background-color: var(--chamber-bg);
+  color: var(--chamber-ink);
+  font-family:
+    Inter,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background-color: #ffffff;
+    color: #000000;
+  }
+}

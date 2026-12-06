@@ -1,0 +1,15 @@
+{
+  "entries": [
+    {
+      "path": "~/.gemini/config/skills",
+      "exclude": [
+        "^(dart|flutter|android|compose)-.*",
+        "^(gemini|genie)-.*",
+        "^notion-.*",
+        "^g(docs|sheets|slides|calendar|drive)$",
+        "^gerador-.*",
+        "^(chemistry|genomics|science|structural-biology).*"
+      ]
+    }
+  ]
+}

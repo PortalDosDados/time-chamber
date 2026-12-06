@@ -1,0 +1,462 @@
+import { ClipboardCheck, Pencil, Plus, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Banner } from "@/components/Banner";
+import { EmptyState, LoadingState } from "@/components/LoadingState";
+import { useToast } from "@/contexts/ToastContext";
+import { rpcCall } from "@/lib/supabase";
+import type {
+  ActivityMode,
+  AdminActivityDto,
+  AdminQuestionDto,
+  FeedbackPolicy,
+  GradePolicy,
+  KnowledgeAxisSummary,
+} from "@/types/domain";
+
+function toLocalDatetimeInput(iso: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const offset = date.getTimezoneOffset() * 60000;
+  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+}
+
+export function AdminActivitiesPage() {
+  const { showToast } = useToast();
+
+  const [axes, setAxes] = useState<KnowledgeAxisSummary[]>([]);
+  const [selectedAxisId, setSelectedAxisId] = useState("");
+  const [activities, setActivities] = useState<AdminActivityDto[]>([]);
+  const [questions, setQuestions] = useState<AdminQuestionDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [mode, setMode] = useState<ActivityMode>("PRACTICE");
+  const [maxAttempts, setMaxAttempts] = useState("");
+  const [startsAt, setStartsAt] = useState("");
+  const [endsAt, setEndsAt] = useState("");
+  const [gradePolicy, setGradePolicy] = useState<GradePolicy>("HIGHEST");
+  const [feedbackPolicy, setFeedbackPolicy] = useState<FeedbackPolicy>("IMMEDIATE");
+  const [shuffleQuestions, setShuffleQuestions] = useState(true);
+  const [shuffleOptions, setShuffleOptions] = useState(true);
+  const [published, setPublished] = useState(true);
+  const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    rpcCall<KnowledgeAxisSummary[]>("admin_list_axes")
+      .then((list) => {
+        setAxes(list);
+        if (list[0]) setSelectedAxisId(list[0].id);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Erro ao carregar eixos."))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const loadAxisData = useCallback(async (axisId: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [acts, qs] = await Promise.all([
+        rpcCall<AdminActivityDto[]>("admin_list_activities", { p_axis_id: axisId }),
+        rpcCall<AdminQuestionDto[]>("admin_list_questions", { p_axis_id: axisId }),
+      ]);
+      setActivities(acts);
+      setQuestions(qs);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao carregar atividades.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (selectedAxisId) {
+      void loadAxisData(selectedAxisId);
+    } else {
+      setActivities([]);
+      setQuestions([]);
+    }
+  }, [selectedAxisId, loadAxisData]);
+
+  const resetForm = () => {
+    setEditingId(null);
+    setTitle("");
+    setDescription("");
+    setMode("PRACTICE");
+    setMaxAttempts("");
+    setStartsAt("");
+    setEndsAt("");
+    setGradePolicy("HIGHEST");
+    setFeedbackPolicy("IMMEDIATE");
+    setShuffleQuestions(true);
+    setShuffleOptions(true);
+    setPublished(true);
+    setSelectedQuestionIds([]);
+  };
+
+  const handleEdit = (act: AdminActivityDto) => {
+    setEditingId(act.id);
+    setTitle(act.title);
+    setDescription(act.description ?? "");
+    setMode(act.mode);
+    setMaxAttempts(act.maxAttempts !== null ? String(act.maxAttempts) : "");
+    setStartsAt(toLocalDatetimeInput(act.startsAt));
+    setEndsAt(toLocalDatetimeInput(act.endsAt));
+    setGradePolicy(act.gradePolicy);
+    setFeedbackPolicy(act.feedbackPolicy);
+    setShuffleQuestions(act.shuffleQuestions);
+    setShuffleOptions(act.shuffleOptions);
+    setPublished(act.published);
+    setSelectedQuestionIds(act.questionIds);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleSave = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedAxisId || !title.trim()) {
+      showToast({ type: "error", message: "Informe o eixo e o título da atividade." });
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await rpcCall("admin_upsert_activity", {
+        p_payload: {
+          id: editingId,
+          axisId: selectedAxisId,
+          title: title.trim(),
+          description: description.trim() || null,
+          mode,
+          maxAttempts: maxAttempts ? Number.parseInt(maxAttempts, 10) : null,
+          startsAt: startsAt ? new Date(startsAt).toISOString() : null,
+          endsAt: endsAt ? new Date(endsAt).toISOString() : null,
+          gradePolicy,
+          feedbackPolicy,
+          shuffleQuestions,
+          shuffleOptions,
+          published,
+          questionIds: selectedQuestionIds,
+        },
+      });
+      showToast({
+        type: "success",
+        message: editingId ? "Atividade atualizada." : "Atividade criada.",
+      });
+      resetForm();
+      await loadAxisData(selectedAxisId);
+    } catch (err) {
+      showToast({
+        type: "error",
+        message: err instanceof Error ? err.message : "Erro ao salvar atividade.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (activityId: string) => {
+    if (!selectedAxisId || !window.confirm("Excluir esta atividade e suas tentativas?")) return;
+    try {
+      await rpcCall("admin_delete_activity", { p_activity_id: activityId });
+      await loadAxisData(selectedAxisId);
+      showToast({ type: "success", message: "Atividade removida." });
+    } catch (err) {
+      showToast({
+        type: "error",
+        message: err instanceof Error ? err.message : "Erro ao excluir atividade.",
+      });
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">Atividades (Treino e Avaliativas)</h1>
+        <p className="text-sm text-slate-600">
+          Notas na escala 0 a 10 com peso igual. Atividades avaliativas compõem a média aritmética
+          do Eixo de Conhecimento.
+        </p>
+      </div>
+
+      <div>
+        <label className="block text-xs font-medium text-slate-600">Eixo de Conhecimento</label>
+        <select
+          value={selectedAxisId}
+          onChange={(e) => setSelectedAxisId(e.target.value)}
+          className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm sm:max-w-md"
+        >
+          <option value="">Selecione o eixo...</option>
+          {axes.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.code ? `${a.code} — ` : ""}
+              {a.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {error ? <Banner variant="error" message={error} /> : null}
+
+      {selectedAxisId ? (
+        <form
+          onSubmit={handleSave}
+          className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+        >
+          <h2 className="text-base font-semibold text-slate-900">
+            {editingId ? "Editar atividade" : "Nova atividade"}
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-600">Título *</label>
+              <input
+                type="text"
+                placeholder="Ex.: Avaliação 01 — Estruturas de Controle"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600">Modo</label>
+              <select
+                value={mode}
+                onChange={(e) => {
+                  const next = e.target.value as ActivityMode;
+                  setMode(next);
+                  if (next === "GRADED" && feedbackPolicy === "IMMEDIATE") {
+                    setFeedbackPolicy("AFTER_SUBMIT");
+                  }
+                }}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="PRACTICE">Treino (não entra na média)</option>
+                <option value="GRADED">Avaliativa (entra na média)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600">Política de nota</label>
+              <select
+                value={gradePolicy}
+                onChange={(e) => setGradePolicy(e.target.value as GradePolicy)}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="HIGHEST">Maior nota (HIGHEST)</option>
+                <option value="LATEST">Última tentativa (LATEST)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600">
+                Política de feedback
+              </label>
+              <select
+                value={feedbackPolicy}
+                onChange={(e) => setFeedbackPolicy(e.target.value as FeedbackPolicy)}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="IMMEDIATE">Imediato (apenas Treino)</option>
+                <option value="AFTER_SUBMIT">Após finalizar tentativa</option>
+                <option value="AFTER_DEADLINE">Após prazo final</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600">
+                Máx. tentativas (vazio = ilimitado)
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={maxAttempts}
+                onChange={(e) => setMaxAttempts(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600">Início (opcional)</label>
+              <input
+                type="datetime-local"
+                value={startsAt}
+                onChange={(e) => setStartsAt(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600">Término (opcional)</label>
+              <input
+                type="datetime-local"
+                value={endsAt}
+                onChange={(e) => setEndsAt(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600">Descrição</label>
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-5 text-sm text-slate-700">
+            <label className="inline-flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={shuffleQuestions}
+                onChange={(e) => setShuffleQuestions(e.target.checked)}
+              />
+              Embaralhar questões
+            </label>
+            <label className="inline-flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={shuffleOptions}
+                onChange={(e) => setShuffleOptions(e.target.checked)}
+              />
+              Embaralhar alternativas
+            </label>
+            <label className="inline-flex items-center gap-2 font-semibold text-emerald-700">
+              <input
+                type="checkbox"
+                checked={published}
+                onChange={(e) => setPublished(e.target.checked)}
+              />
+              Publicada para os estudantes
+            </label>
+          </div>
+
+          <div>
+            <p className="text-xs font-medium text-slate-600">
+              Questões da atividade ({selectedQuestionIds.length} selecionada(s))
+            </p>
+            {questions.length === 0 ? (
+              <p className="mt-1 text-xs text-amber-700">
+                Cadastre questões neste eixo antes de vincular à atividade.
+              </p>
+            ) : (
+              <div className="mt-2 max-h-56 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 p-3">
+                {questions.map((q) => {
+                  const checked = selectedQuestionIds.includes(q.id);
+                  return (
+                    <label
+                      key={q.id}
+                      className="flex cursor-pointer items-start gap-2 rounded-lg p-1.5 text-sm hover:bg-slate-50"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedQuestionIds((prev) => [...prev, q.id]);
+                          } else {
+                            setSelectedQuestionIds((prev) => prev.filter((id) => id !== q.id));
+                          }
+                        }}
+                        className="mt-1"
+                      />
+                      <span className="line-clamp-2 text-slate-800">{q.promptMarkdown}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-end gap-2">
+            {editingId ? (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+              >
+                Cancelar
+              </button>
+            ) : null}
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {saving ? "Salvando..." : editingId ? "Atualizar atividade" : "Criar atividade"}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {loading ? (
+        <LoadingState message="Carregando atividades..." />
+      ) : !selectedAxisId ? (
+        <EmptyState
+          icon={ClipboardCheck}
+          title="Selecione um Eixo de Conhecimento"
+          description="Escolha um eixo acima para gerenciar suas atividades."
+        />
+      ) : activities.length === 0 ? (
+        <EmptyState
+          icon={ClipboardCheck}
+          title="Nenhuma atividade neste eixo"
+          description="Crie uma atividade de Treino ou Avaliativa selecionando questões do banco."
+        />
+      ) : (
+        <div className="space-y-3">
+          {activities.map((act) => (
+            <article
+              key={act.id}
+              className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+            >
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                      act.mode === "GRADED"
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-sky-100 text-sky-800"
+                    }`}
+                  >
+                    {act.mode === "GRADED" ? "Avaliativa" : "Treino"}
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                      act.published
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {act.published ? "Publicada" : "Rascunho"}
+                  </span>
+                </div>
+                <h3 className="mt-1.5 text-base font-bold text-slate-900">{act.title}</h3>
+                <p className="text-xs text-slate-500">
+                  {act.questionIds.length} questão(ões) · {act.attemptCount} tentativa(s) · Política{" "}
+                  {act.gradePolicy} / {act.feedbackPolicy}
+                </p>
+              </div>
+              <div className="flex gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleEdit(act)}
+                  className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                >
+                  <Pencil className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDelete(act.id)}
+                  className="rounded-lg p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

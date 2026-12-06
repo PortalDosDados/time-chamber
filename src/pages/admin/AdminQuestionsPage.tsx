@@ -1,0 +1,598 @@
+import { FileUp, HelpCircle, Image as ImageIcon, Pencil, Plus, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { Banner } from "@/components/Banner";
+import { EmptyState, LoadingState } from "@/components/LoadingState";
+import { MarkdownContent } from "@/components/MarkdownContent";
+import { useToast } from "@/contexts/ToastContext";
+import { parseQuestionsCsv, parseQuestionsJson } from "@/lib/importers/questions";
+import { rpcCall, uploadQuestionImage } from "@/lib/supabase";
+import type {
+  AdminAxisDetailResponse,
+  AdminQuestionDto,
+  KnowledgeAxisSummary,
+  QuestionType,
+} from "@/types/domain";
+
+interface DraftOption {
+  text: string;
+  isCorrect: boolean;
+}
+
+const DEFAULT_MC_OPTIONS: DraftOption[] = [
+  { text: "", isCorrect: true },
+  { text: "", isCorrect: false },
+  { text: "", isCorrect: false },
+  { text: "", isCorrect: false },
+];
+
+export function AdminQuestionsPage() {
+  const { showToast } = useToast();
+
+  const [axes, setAxes] = useState<KnowledgeAxisSummary[]>([]);
+  const [selectedAxisId, setSelectedAxisId] = useState("");
+  const [axisDetail, setAxisDetail] = useState<AdminAxisDetailResponse | null>(null);
+  const [questions, setQuestions] = useState<AdminQuestionDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [qType, setQType] = useState<QuestionType>("MULTIPLE_CHOICE");
+  const [promptMarkdown, setPromptMarkdown] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
+  const [explanationMarkdown, setExplanationMarkdown] = useState("");
+  const [selectedTopicIds, setSelectedTopicIds] = useState<string[]>([]);
+  const [options, setOptions] = useState<DraftOption[]>(DEFAULT_MC_OPTIONS);
+  const [saving, setSaving] = useState(false);
+  const [uploadingImg, setUploadingImg] = useState(false);
+
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchText, setBatchText] = useState("");
+  const [batchFormat, setBatchFormat] = useState<"json" | "csv">("json");
+
+  useEffect(() => {
+    rpcCall<KnowledgeAxisSummary[]>("admin_list_axes")
+      .then((list) => {
+        setAxes(list);
+        if (list[0]) setSelectedAxisId(list[0].id);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Erro ao carregar eixos."))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const loadAxisQuestions = useCallback(async (axisId: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [detail, list] = await Promise.all([
+        rpcCall<AdminAxisDetailResponse>("admin_get_axis_detail", { p_axis_id: axisId }),
+        rpcCall<AdminQuestionDto[]>("admin_list_questions", { p_axis_id: axisId }),
+      ]);
+      setAxisDetail(detail);
+      setQuestions(list);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao carregar questões.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (selectedAxisId) {
+      void loadAxisQuestions(selectedAxisId);
+    } else {
+      setQuestions([]);
+      setAxisDetail(null);
+    }
+  }, [selectedAxisId, loadAxisQuestions]);
+
+  const resetForm = () => {
+    setEditingId(null);
+    setQType("MULTIPLE_CHOICE");
+    setPromptMarkdown("");
+    setImageUrl("");
+    setExplanationMarkdown("");
+    setSelectedTopicIds([]);
+    setOptions(DEFAULT_MC_OPTIONS.map((o) => ({ ...o })));
+  };
+
+  const handleTypeChange = (nextType: QuestionType) => {
+    setQType(nextType);
+    if (nextType === "TRUE_FALSE") {
+      setOptions([
+        { text: "Verdadeiro", isCorrect: true },
+        { text: "Falso", isCorrect: false },
+      ]);
+    } else if (options.length < 3) {
+      setOptions(DEFAULT_MC_OPTIONS.map((o) => ({ ...o })));
+    }
+  };
+
+  const handleImageUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setUploadingImg(true);
+    try {
+      const publicUrl = await uploadQuestionImage(file);
+      setImageUrl(publicUrl);
+      showToast({ type: "success", message: "Imagem enviada para o Supabase Storage." });
+    } catch (err) {
+      showToast({
+        type: "error",
+        message: err instanceof Error ? err.message : "Erro no upload da imagem.",
+      });
+    } finally {
+      setUploadingImg(false);
+    }
+  };
+
+  const handleSaveQuestion = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedAxisId || !promptMarkdown.trim()) {
+      showToast({ type: "error", message: "Selecione o eixo e preencha o enunciado." });
+      return;
+    }
+
+    const cleanOptions = options.filter((o) => o.text.trim().length > 0);
+    if (cleanOptions.length < 2 || cleanOptions.filter((o) => o.isCorrect).length !== 1) {
+      showToast({
+        type: "error",
+        message: "Informe pelo menos 2 alternativas e marque exatamente 1 correta.",
+      });
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await rpcCall("admin_upsert_question", {
+        p_payload: {
+          id: editingId,
+          axisId: selectedAxisId,
+          type: qType,
+          promptMarkdown: promptMarkdown.trim(),
+          imageUrl: imageUrl.trim() || null,
+          explanationMarkdown: explanationMarkdown.trim() || null,
+          topicIds: selectedTopicIds,
+          options: cleanOptions.map((o, idx) => ({
+            text: o.text.trim(),
+            isCorrect: o.isCorrect,
+            orderIndex: idx + 1,
+          })),
+        },
+      });
+      showToast({
+        type: "success",
+        message: editingId ? "Questão atualizada." : "Questão cadastrada.",
+      });
+      resetForm();
+      await loadAxisQuestions(selectedAxisId);
+    } catch (err) {
+      showToast({
+        type: "error",
+        message: err instanceof Error ? err.message : "Erro ao salvar questão.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleEditQuestion = (q: AdminQuestionDto) => {
+    setEditingId(q.id);
+    setQType(q.type);
+    setPromptMarkdown(q.promptMarkdown);
+    setImageUrl(q.imageUrl ?? "");
+    setExplanationMarkdown(q.explanationMarkdown ?? "");
+    setSelectedTopicIds(q.topicIds);
+    setOptions(q.options.map((o) => ({ text: o.text, isCorrect: o.isCorrect })));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleDeleteQuestion = async (questionId: string) => {
+    if (!selectedAxisId || !window.confirm("Excluir esta questão do banco?")) return;
+    try {
+      await rpcCall("admin_delete_question", { p_question_id: questionId });
+      await loadAxisQuestions(selectedAxisId);
+      showToast({ type: "success", message: "Questão removida." });
+    } catch (err) {
+      showToast({
+        type: "error",
+        message: err instanceof Error ? err.message : "Erro ao excluir questão.",
+      });
+    }
+  };
+
+  const handleBatchImport = async () => {
+    if (!selectedAxisId || !batchText.trim()) return;
+    try {
+      const parsed =
+        batchFormat === "json" ? parseQuestionsJson(batchText) : parseQuestionsCsv(batchText);
+      if (parsed.issues.length > 0) {
+        showToast({
+          type: "warning",
+          message: `${parsed.issues.length} item(ns) inválido(s) ignorado(s).`,
+        });
+      }
+      if (parsed.questions.length === 0) {
+        showToast({ type: "error", message: "Nenhuma questão válida para importar." });
+        return;
+      }
+
+      const codeToTopicId = new Map<string, string>();
+      (axisDetail?.topics ?? []).forEach((t) => {
+        if (t.code) codeToTopicId.set(t.code.trim(), t.id);
+      });
+
+      const payload = parsed.questions.map((q) => {
+        const resolvedTopicIds = [
+          ...q.topicIds,
+          ...q.topicCodes
+            .map((code) => codeToTopicId.get(code.trim()))
+            .filter((id): id is string => Boolean(id)),
+        ];
+        return {
+          type: q.type,
+          promptMarkdown: q.promptMarkdown,
+          imageUrl: q.imageUrl,
+          explanationMarkdown: q.explanationMarkdown,
+          topicIds: Array.from(new Set(resolvedTopicIds)),
+          options: q.options,
+        };
+      });
+
+      const res = await rpcCall<{ importedCount: number }>("admin_import_questions_batch", {
+        p_axis_id: selectedAxisId,
+        p_questions: payload,
+      });
+      showToast({ type: "success", message: `${res.importedCount} questão(ões) importada(s)!` });
+      setBatchOpen(false);
+      setBatchText("");
+      await loadAxisQuestions(selectedAxisId);
+    } catch (err) {
+      showToast({
+        type: "error",
+        message: err instanceof Error ? err.message : "Erro na importação em lote.",
+      });
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Banco de Questões</h1>
+          <p className="text-sm text-slate-600">
+            Markdown, blocos de código, imagens e vínculo direto com os Tópicos do eixo.
+          </p>
+        </div>
+        {selectedAxisId ? (
+          <button
+            type="button"
+            onClick={() => setBatchOpen((prev) => !prev)}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <FileUp className="h-4 w-4 text-amber-600" aria-hidden="true" />
+            Importar lote (JSON/CSV)
+          </button>
+        ) : null}
+      </div>
+
+      <div>
+        <label className="block text-xs font-medium text-slate-600">Eixo de Conhecimento</label>
+        <select
+          value={selectedAxisId}
+          onChange={(e) => setSelectedAxisId(e.target.value)}
+          className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm sm:max-w-md"
+        >
+          <option value="">Selecione o eixo...</option>
+          {axes.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.code ? `${a.code} — ` : ""}
+              {a.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {error ? <Banner variant="error" message={error} /> : null}
+
+      {batchOpen && selectedAxisId ? (
+        <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/40 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-slate-900">Importação em Lote</h2>
+            <select
+              value={batchFormat}
+              onChange={(e) => setBatchFormat(e.target.value as "json" | "csv")}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1 text-sm"
+            >
+              <option value="json">Formato JSON</option>
+              <option value="csv">Formato CSV</option>
+            </select>
+          </div>
+          <textarea
+            rows={6}
+            value={batchText}
+            onChange={(e) => setBatchText(e.target.value)}
+            placeholder={
+              batchFormat === "json"
+                ? '[{"type":"MULTIPLE_CHOICE","promptMarkdown":"Enunciado","topicCodes":["1.1"],"options":[{"text":"A","isCorrect":true},{"text":"B","isCorrect":false}]}]'
+                : "Tipo,Enunciado,Alternativa A,Alternativa B,Correta,Explicacao,Topicos"
+            }
+            className="w-full rounded-xl border border-slate-300 bg-white p-3 font-mono text-xs"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setBatchOpen(false)}
+              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700"
+            >
+              Fechar
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleBatchImport()}
+              className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
+            >
+              Importar questões
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {selectedAxisId ? (
+        <form
+          onSubmit={handleSaveQuestion}
+          className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+        >
+          <h2 className="text-base font-semibold text-slate-900">
+            {editingId ? "Editar questão" : "Nova questão"}
+          </h2>
+
+          <div className="sm:max-w-xs">
+            <label className="block text-xs font-medium text-slate-600">Tipo</label>
+            <select
+              value={qType}
+              onChange={(e) => handleTypeChange(e.target.value as QuestionType)}
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="MULTIPLE_CHOICE">Múltipla Escolha (A–E)</option>
+              <option value="TRUE_FALSE">Verdadeiro ou Falso</option>
+            </select>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-600">
+                Enunciado (Markdown + ```código```) *
+              </label>
+              <textarea
+                rows={5}
+                value={promptMarkdown}
+                onChange={(e) => setPromptMarkdown(e.target.value)}
+                placeholder="Digite o enunciado em Markdown..."
+                className="mt-1 w-full rounded-xl border border-slate-300 p-3 font-mono text-sm"
+              />
+            </div>
+            <div>
+              <p className="text-xs font-medium text-slate-600">Preview em tempo real</p>
+              <div className="mt-1 min-h-[130px] rounded-xl border border-slate-200 bg-slate-50 p-3">
+                {promptMarkdown.trim() ? (
+                  <MarkdownContent content={promptMarkdown} />
+                ) : (
+                  <p className="text-xs text-slate-400">O preview aparecerá aqui...</p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-600">
+                URL da imagem ou Upload (Storage)
+              </label>
+              <div className="mt-1 flex gap-2">
+                <input
+                  type="text"
+                  placeholder="https://..."
+                  value={imageUrl}
+                  onChange={(e) => setImageUrl(e.target.value)}
+                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                  <ImageIcon className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                  {uploadingImg ? "Enviando..." : "Upload"}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={(e) => void handleImageUpload(e)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600">
+                Explicação comentada (opcional)
+              </label>
+              <input
+                type="text"
+                value={explanationMarkdown}
+                onChange={(e) => setExplanationMarkdown(e.target.value)}
+                placeholder="Exibida conforme política de feedback"
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          {(axisDetail?.topics.length ?? 0) > 0 ? (
+            <div>
+              <p className="text-xs font-medium text-slate-600">Tópicos / Subtópicos</p>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {axisDetail?.topics.map((t) => {
+                  const checked = selectedTopicIds.includes(t.id);
+                  return (
+                    <label
+                      key={t.id}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs ${
+                        checked
+                          ? "border-amber-500 bg-amber-50 font-semibold text-amber-900"
+                          : "border-slate-200 bg-slate-50 text-slate-700"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedTopicIds((prev) => [...prev, t.id]);
+                          } else {
+                            setSelectedTopicIds((prev) => prev.filter((id) => id !== t.id));
+                          }
+                        }}
+                        className="h-3.5 w-3.5"
+                      />
+                      {t.code ? `${t.code} ` : ""}
+                      {t.name}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-slate-600">
+                Alternativas (selecione a correta)
+              </p>
+              {qType === "MULTIPLE_CHOICE" && options.length < 5 ? (
+                <button
+                  type="button"
+                  onClick={() => setOptions((prev) => [...prev, { text: "", isCorrect: false }])}
+                  className="text-xs font-semibold text-amber-700 hover:underline"
+                >
+                  + Adicionar alternativa
+                </button>
+              ) : null}
+            </div>
+            {options.map((opt, idx) => (
+              <div key={idx} className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="correct-option"
+                  checked={opt.isCorrect}
+                  onChange={() =>
+                    setOptions((prev) => prev.map((item, i) => ({ ...item, isCorrect: i === idx })))
+                  }
+                />
+                <input
+                  type="text"
+                  value={opt.text}
+                  onChange={(e) =>
+                    setOptions((prev) =>
+                      prev.map((item, i) => (i === idx ? { ...item, text: e.target.value } : item)),
+                    )
+                  }
+                  placeholder={`Alternativa ${String.fromCharCode(65 + idx)}`}
+                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            ))}
+          </div>
+
+          <div className="flex justify-end gap-2">
+            {editingId ? (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+              >
+                Cancelar
+              </button>
+            ) : null}
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {saving ? "Salvando..." : editingId ? "Atualizar questão" : "Salvar questão"}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {loading ? (
+        <LoadingState message="Carregando questões..." />
+      ) : !selectedAxisId ? (
+        <EmptyState
+          icon={HelpCircle}
+          title="Selecione um Eixo de Conhecimento"
+          description="Escolha um eixo acima para visualizar ou cadastrar questões."
+        />
+      ) : questions.length === 0 ? (
+        <EmptyState
+          icon={HelpCircle}
+          title="Nenhuma questão neste eixo"
+          description="Cadastre sua primeira questão acima ou importe um lote JSON/CSV."
+        />
+      ) : (
+        <div className="space-y-3">
+          {questions.map((q) => (
+            <article
+              key={q.id}
+              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <span className="inline-block rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                    {q.type === "TRUE_FALSE" ? "Verdadeiro/Falso" : "Múltipla Escolha"}
+                  </span>
+                  <div className="mt-2">
+                    <MarkdownContent content={q.promptMarkdown} />
+                  </div>
+                  {q.imageUrl ? (
+                    <img
+                      src={q.imageUrl}
+                      alt="Ilustração da questão"
+                      className="mt-2 max-h-56 rounded-xl border border-slate-200 object-contain"
+                    />
+                  ) : null}
+                  <ul className="mt-3 space-y-1 text-sm">
+                    {q.options.map((o) => (
+                      <li
+                        key={o.id}
+                        className={`rounded-lg px-2.5 py-1 ${
+                          o.isCorrect
+                            ? "bg-emerald-50 font-semibold text-emerald-800"
+                            : "text-slate-600"
+                        }`}
+                      >
+                        {o.isCorrect ? "✓ " : "• "}
+                        {o.text}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => handleEditQuestion(q)}
+                    className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                  >
+                    <Pencil className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteQuestion(q.id)}
+                    className="rounded-lg p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

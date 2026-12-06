@@ -1,0 +1,241 @@
+import * as XLSX from "xlsx";
+import { z } from "zod";
+import type { QuestionType } from "@/types/domain";
+
+export interface ImportedQuestionOption {
+  text: string;
+  isCorrect: boolean;
+  orderIndex: number;
+}
+
+export interface ImportedQuestion {
+  type: QuestionType;
+  promptMarkdown: string;
+  imageUrl: string | null;
+  explanationMarkdown: string | null;
+  topicCodes: string[];
+  topicIds: string[];
+  options: ImportedQuestionOption[];
+}
+
+export interface QuestionImportIssue {
+  index: number;
+  message: string;
+}
+
+export interface QuestionImportResult {
+  questions: ImportedQuestion[];
+  issues: QuestionImportIssue[];
+}
+
+const importedQuestionOptionSchema = z.object({
+  text: z.string().trim().min(1, "Texto da alternativa não pode ser vazio."),
+  isCorrect: z.boolean(),
+  orderIndex: z.number().int().positive().optional(),
+});
+
+export const importedQuestionSchema = z
+  .object({
+    type: z.enum(["MULTIPLE_CHOICE", "TRUE_FALSE"]),
+    promptMarkdown: z.string().trim().min(1, "Enunciado da questão é obrigatório."),
+    imageUrl: z.string().trim().url("URL da imagem inválida.").nullable().optional(),
+    explanationMarkdown: z.string().trim().nullable().optional(),
+    topicCodes: z.array(z.string().trim().min(1)).optional(),
+    topicIds: z.array(z.string().uuid()).optional(),
+    options: z
+      .array(importedQuestionOptionSchema)
+      .min(2, "Cada questão precisa de pelo menos 2 alternativas."),
+  })
+  .superRefine((value, ctx) => {
+    const correctCount = value.options.filter((opt) => opt.isCorrect).length;
+    if (correctCount !== 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Cada questão deve possuir exatamente 1 alternativa correta.",
+        path: ["options"],
+      });
+    }
+  });
+
+function normalizeQuestionPayload(raw: z.infer<typeof importedQuestionSchema>): ImportedQuestion {
+  return {
+    type: raw.type,
+    promptMarkdown: raw.promptMarkdown,
+    imageUrl: raw.imageUrl ?? null,
+    explanationMarkdown: raw.explanationMarkdown ?? null,
+    topicCodes: raw.topicCodes ?? [],
+    topicIds: raw.topicIds ?? [],
+    options: raw.options.map((opt, idx) => ({
+      text: opt.text,
+      isCorrect: opt.isCorrect,
+      orderIndex: opt.orderIndex ?? idx + 1,
+    })),
+  };
+}
+
+/**
+ * Valida e importa um lote de questões em JSON.
+ */
+export function parseQuestionsJson(jsonText: string): QuestionImportResult {
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(jsonText);
+  } catch {
+    throw new Error("JSON inválido: verifique a sintaxe do arquivo.");
+  }
+
+  if (!Array.isArray(decoded)) {
+    throw new Error("O arquivo JSON deve conter um array de questões.");
+  }
+
+  const questions: ImportedQuestion[] = [];
+  const issues: QuestionImportIssue[] = [];
+
+  decoded.forEach((entry, idx) => {
+    const parsed = importedQuestionSchema.safeParse(entry);
+    if (!parsed.success) {
+      issues.push({
+        index: idx + 1,
+        message: parsed.error.issues.map((issue) => issue.message).join(" "),
+      });
+      return;
+    }
+    questions.push(normalizeQuestionPayload(parsed.data));
+  });
+
+  return { questions, issues };
+}
+
+function normalizeHeader(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function parseQuestionType(rawType: string): QuestionType {
+  const normalized = normalizeHeader(rawType);
+  if (
+    normalized === "true_false" ||
+    normalized === "vf" ||
+    normalized === "v/f" ||
+    normalized === "verdadeiro/falso"
+  ) {
+    return "TRUE_FALSE";
+  }
+  return "MULTIPLE_CHOICE";
+}
+
+/**
+ * Importa questões em lote a partir de CSV com colunas:
+ * `Tipo`, `Enunciado`, `Alternativa A`..`Alternativa E` (ou `A`..`E`), `Correta`, `Explicacao`, `Assuntos`, `Imagem`.
+ */
+export function parseQuestionsCsv(csvText: string): QuestionImportResult {
+  const workbook = XLSX.read(csvText, { type: "string", raw: false });
+  const firstSheet = workbook.SheetNames[0];
+  if (!firstSheet) {
+    return { questions: [], issues: [] };
+  }
+
+  const matrix = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[firstSheet], {
+    header: 1,
+    blankrows: false,
+    defval: "",
+  });
+
+  if (matrix.length <= 1) {
+    return { questions: [], issues: [] };
+  }
+
+  const headerIndex = new Map<string, number>();
+  (matrix[0] ?? []).forEach((cell, idx) => {
+    headerIndex.set(normalizeHeader(String(cell ?? "")), idx);
+  });
+
+  const getCell = (row: unknown[], ...aliases: string[]): string => {
+    for (const alias of aliases) {
+      const idx = headerIndex.get(normalizeHeader(alias));
+      if (idx !== undefined) {
+        return String(row[idx] ?? "").trim();
+      }
+    }
+    return "";
+  };
+
+  const questions: ImportedQuestion[] = [];
+  const issues: QuestionImportIssue[] = [];
+  const optionLetters = ["A", "B", "C", "D", "E"] as const;
+
+  for (let rowIdx = 1; rowIdx < matrix.length; rowIdx += 1) {
+    const row = matrix[rowIdx] ?? [];
+    const promptMarkdown = getCell(row, "Enunciado", "Pergunta", "promptMarkdown");
+    const rawType = getCell(row, "Tipo", "type");
+    const correctMarker = getCell(row, "Correta", "Gabarito", "correct").toUpperCase();
+    const explanation = getCell(row, "Explicacao", "Explicação", "explanationMarkdown");
+    const imageUrl = getCell(row, "Imagem", "imageUrl");
+    const rawTopics = getCell(row, "Assuntos", "Topicos", "Tópicos", "topicCodes");
+
+    if (!promptMarkdown && !correctMarker) {
+      continue;
+    }
+
+    const type = parseQuestionType(rawType);
+    const options: ImportedQuestionOption[] = [];
+
+    if (type === "TRUE_FALSE" && !getCell(row, "Alternativa A", "A")) {
+      options.push(
+        {
+          text: "Verdadeiro",
+          isCorrect:
+            correctMarker === "V" || correctMarker === "A" || correctMarker === "VERDADEIRO",
+          orderIndex: 1,
+        },
+        {
+          text: "Falso",
+          isCorrect: correctMarker === "F" || correctMarker === "B" || correctMarker === "FALSO",
+          orderIndex: 2,
+        },
+      );
+    } else {
+      optionLetters.forEach((letter) => {
+        const text = getCell(row, `Alternativa ${letter}`, letter);
+        if (text) {
+          options.push({
+            text,
+            isCorrect: correctMarker === letter,
+            orderIndex: options.length + 1,
+          });
+        }
+      });
+    }
+
+    const candidate = {
+      type,
+      promptMarkdown,
+      imageUrl: imageUrl || null,
+      explanationMarkdown: explanation || null,
+      topicCodes: rawTopics
+        ? rawTopics
+            .split(";")
+            .map((part) => part.trim())
+            .filter((part) => part.length > 0)
+        : [],
+      options,
+    };
+
+    const parsed = importedQuestionSchema.safeParse(candidate);
+    if (!parsed.success) {
+      issues.push({
+        index: rowIdx + 1,
+        message: parsed.error.issues.map((issue) => issue.message).join(" "),
+      });
+      continue;
+    }
+
+    questions.push(normalizeQuestionPayload(parsed.data));
+  }
+
+  return { questions, issues };
+}
