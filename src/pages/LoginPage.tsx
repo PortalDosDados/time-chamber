@@ -1,4 +1,4 @@
-import { AtSign, Clock, Eye, EyeOff, LockKeyhole, ShieldCheck } from "lucide-react";
+import { AtSign, Clock, Eye, EyeOff, LockKeyhole } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { z } from "zod";
@@ -159,14 +159,6 @@ export function LoginPage() {
             {submitting ? "Entrando..." : "Entrar na Sala do Templo"}
           </button>
         </form>
-
-        <div className="mt-6 flex items-start gap-2 rounded-xl bg-slate-50 px-3.5 py-3 text-xs text-slate-600">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
-          <p>
-            Acesso privado sem coleta de e-mail, CPF ou telefone. Caso ainda não tenha conta ou
-            esqueça seu PIN, solicite ao administrador.
-          </p>
-        </div>
       </section>
     </main>
   );
