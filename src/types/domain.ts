@@ -92,6 +92,90 @@ export interface StudentAxisRef {
   name: string;
 }
 
+export interface StudentGamificationSummary {
+  totalXp: number;
+  level: number;
+  currentStreak: number;
+  bestStreak: number;
+  studiedToday: boolean;
+  lastStudyAt: string | null;
+  completedAttempts: number;
+  completedReviews: number;
+  totalCorrectAnswers: number;
+}
+
+export interface StudentTopicProgressItem {
+  topicId: string;
+  parentTopicId: string | null;
+  code: string | null;
+  name: string;
+  orderIndex: number;
+  officialTotal: number;
+  officialCorrect: number;
+  officialAccuracyPct: number | null;
+  reviewTotal: number;
+  reviewCorrect: number;
+}
+
+export interface AxisRankingEntry {
+  rank: number;
+  studentId: string;
+  displayName: string;
+  isCurrentUser: boolean;
+  xp: number;
+  level: number;
+  currentStreak: number;
+}
+
+export interface StudentAxisRankingResponse {
+  showInRanking: boolean;
+  weekly: AxisRankingEntry[];
+  allTime: AxisRankingEntry[];
+}
+
+export interface StudentReviewQuestion {
+  id: string;
+  type: QuestionType;
+  promptMarkdown: string;
+  imageUrl: string | null;
+  topicNames: string[];
+  options: StudentAttemptQuestionOption[];
+}
+
+export interface StudentStartReviewResponse {
+  session: {
+    id: string;
+    axisId: string;
+    status: "IN_PROGRESS" | "COMPLETED";
+    questionCount: number;
+    startedAt: string;
+  };
+  questions: StudentReviewQuestion[];
+}
+
+export interface StudentAnswerReviewResponse {
+  ok: boolean;
+  questionId: string;
+  selectedOptionId: string;
+  isCorrect: boolean;
+  correctOptionId: string | null;
+  explanationMarkdown: string | null;
+  answeredCount: number;
+  questionCount: number;
+  sessionCompleted: boolean;
+  correctCount: number;
+  xpEarned: number;
+}
+
+export interface StudentCompleteReviewResponse {
+  sessionId: string;
+  status: "IN_PROGRESS" | "COMPLETED";
+  answeredCount: number;
+  questionCount: number;
+  correctCount: number;
+  xpEarned: number;
+}
+
 export interface AdminStudentSummary {
   id: string;
   username: string;
@@ -99,6 +183,7 @@ export interface AdminStudentSummary {
   active: boolean;
   createdAt: string;
   axes: StudentAxisRef[];
+  engagement?: StudentGamificationSummary;
 }
 
 export interface StudentPinResetResult {
@@ -161,6 +246,10 @@ export interface AdminReportStudentRow {
   grades: Record<string, number | null>;
   average: number | null;
   isPassing: boolean | null;
+  axisXp?: number;
+  currentStreak?: number;
+  completedReviews?: number;
+  lastStudyAt?: string | null;
 }
 
 export interface AdminReportsResponse {
@@ -192,6 +281,8 @@ export interface StudentDashboardAxis {
   totalGradedActivities: number;
   completedGradedActivities: number;
   pendingCount: number;
+  answeredQuestionsCount?: number;
+  topicMasteryPct?: number | null;
 }
 
 export interface StudentAvailableAxis {
@@ -219,6 +310,7 @@ export interface StudentDashboardResponse {
   enrolledAxes: StudentDashboardAxis[];
   availableAxes: StudentAvailableAxis[];
   pendingActivities: StudentPendingActivity[];
+  gamification?: StudentGamificationSummary;
 }
 
 export interface StudentAttemptSummary {
@@ -257,6 +349,9 @@ export interface StudentAxisDetailResponse {
     average: number | null;
     isPassing: boolean | null;
   };
+  showInRanking?: boolean;
+  topicProgress?: StudentTopicProgressItem[];
+  weakQuestionsCount?: number;
   activities: StudentAxisActivityItem[];
 }
 

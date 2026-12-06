@@ -151,6 +151,9 @@ export function AdminReportsPage() {
                         </th>
                       ))}
                       <th className="px-3 py-2.5">Média</th>
+                      <th className="px-3 py-2.5">XP no eixo</th>
+                      <th className="px-3 py-2.5">Ofensiva</th>
+                      <th className="px-3 py-2.5">Revisões</th>
                       <th className="px-3 py-2.5">Situação</th>
                     </tr>
                   </thead>
@@ -174,6 +177,19 @@ export function AdminReportsPage() {
                         <td className="px-3 py-2.5 font-bold">
                           {student.average !== null
                             ? student.average.toFixed(2).replace(".", ",")
+                            : "—"}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-xs text-slate-700">
+                          {typeof student.axisXp === "number" ? `${student.axisXp} XP` : "—"}
+                        </td>
+                        <td className="px-3 py-2.5 text-xs text-amber-700">
+                          {typeof student.currentStreak === "number"
+                            ? `${student.currentStreak}d`
+                            : "—"}
+                        </td>
+                        <td className="px-3 py-2.5 text-xs text-slate-700">
+                          {typeof student.completedReviews === "number"
+                            ? student.completedReviews
                             : "—"}
                         </td>
                         <td className="px-3 py-2.5">

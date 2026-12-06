@@ -1,9 +1,19 @@
-import { ArrowRight, BookOpen, CalendarClock, Compass, PlusCircle } from "lucide-react";
+import {
+  ArrowRight,
+  Award,
+  BookOpen,
+  CalendarClock,
+  Compass,
+  Flame,
+  PlusCircle,
+  Sparkles,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Banner } from "@/components/Banner";
 import { EmptyState, LoadingState } from "@/components/LoadingState";
 import { useToast } from "@/contexts/ToastContext";
+import { getLevelInfo, getUnlockedBadges } from "@/lib/gamification";
 import { rpcCall } from "@/lib/supabase";
 import type { StudentDashboardResponse } from "@/types/domain";
 
@@ -57,6 +67,11 @@ export function StudentDashboardPage() {
     return <Banner variant="error" message={error ?? "Erro ao carregar painel do estudante."} />;
   }
 
+  const gamification = data.gamification;
+  const levelInfo = gamification ? getLevelInfo(gamification.totalXp) : null;
+  const badges = gamification ? getUnlockedBadges(gamification) : [];
+  const unlockedCount = badges.filter((b) => b.unlocked).length;
+
   return (
     <div className="space-y-8">
       <div>
@@ -65,6 +80,84 @@ export function StudentDashboardPage() {
           Estude nos eixos em que você está inscrito ou explore novos temas publicados abaixo.
         </p>
       </div>
+
+      {gamification && levelInfo ? (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="grid gap-4 md:grid-cols-3">
+            <div className="flex items-center gap-3.5 rounded-xl bg-amber-50/80 p-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
+                <Flame className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div>
+                <p className="text-xs font-medium text-amber-900">Ofensiva diária</p>
+                <p className="text-xl font-bold text-slate-900">
+                  {gamification.currentStreak} dia(s)
+                </p>
+                <p className="text-xs text-slate-600">
+                  Recorde: {gamification.bestStreak} ·{" "}
+                  <span
+                    className={
+                      gamification.studiedToday
+                        ? "font-semibold text-emerald-700"
+                        : "font-medium text-amber-800"
+                    }
+                  >
+                    {gamification.studiedToday ? "Estudou hoje" : "Estude hoje para manter"}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <Sparkles className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                  Nível {levelInfo.level} · {levelInfo.title}
+                </span>
+                <span className="font-mono text-xs font-bold text-amber-700">
+                  {gamification.totalXp} XP
+                </span>
+              </div>
+              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full rounded-full bg-amber-500 transition-all"
+                  style={{ width: `${levelInfo.progressPct}%` }}
+                />
+              </div>
+              <p className="mt-1.5 text-xs text-slate-500">
+                {levelInfo.currentLevelXp}/{levelInfo.nextLevelXp} XP para o próximo nível
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <Award className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                  Conquistas
+                </span>
+                <span className="text-xs font-semibold text-slate-500">
+                  {unlockedCount}/{badges.length}
+                </span>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {badges.map((badge) => (
+                  <span
+                    key={badge.id}
+                    title={badge.description}
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                      badge.unlocked
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-slate-200/70 text-slate-400"
+                    }`}
+                  >
+                    {badge.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : null}
 
       {data.pendingActivities.length > 0 ? (
         <section className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5">
@@ -140,6 +233,30 @@ export function StudentDashboardPage() {
                   </div>
                   {axis.description ? (
                     <p className="mt-2 line-clamp-2 text-xs text-slate-600">{axis.description}</p>
+                  ) : null}
+
+                  {typeof axis.topicMasteryPct === "number" ? (
+                    <div className="mt-3">
+                      <div className="flex items-center justify-between text-xs text-slate-600">
+                        <span>Domínio dos tópicos</span>
+                        <span className="font-semibold text-slate-800">
+                          {axis.topicMasteryPct.toFixed(0)}% ({axis.answeredQuestionsCount ?? 0}{" "}
+                          resp.)
+                        </span>
+                      </div>
+                      <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className={`h-full rounded-full ${
+                            axis.topicMasteryPct >= 70
+                              ? "bg-emerald-500"
+                              : axis.topicMasteryPct >= 50
+                                ? "bg-amber-500"
+                                : "bg-rose-500"
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(0, axis.topicMasteryPct))}%` }}
+                        />
+                      </div>
+                    </div>
                   ) : null}
                 </div>
 

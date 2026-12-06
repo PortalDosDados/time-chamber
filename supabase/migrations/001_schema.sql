@@ -6,7 +6,7 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- -----------------------------------------------------------------------------
--- Enums de Dominio (6 enums)
+-- Enums de Dominio (7 enums)
 -- -----------------------------------------------------------------------------
 DO $$
 BEGIN
@@ -33,11 +33,15 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'attempt_status') THEN
     CREATE TYPE public.attempt_status AS ENUM ('IN_PROGRESS', 'SUBMITTED');
   END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'review_session_status') THEN
+    CREATE TYPE public.review_session_status AS ENUM ('IN_PROGRESS', 'COMPLETED');
+  END IF;
 END
 $$;
 
 -- -----------------------------------------------------------------------------
--- Tabelas (13 tabelas)
+-- Tabelas (15 tabelas)
 -- -----------------------------------------------------------------------------
 
 -- 1. Usuarios (username unico em minusculas + hash bcrypt do PIN, sem PII)
@@ -87,6 +91,7 @@ CREATE TABLE IF NOT EXISTS public.knowledge_axes (
 CREATE TABLE IF NOT EXISTS public.axis_enrollments (
   user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   axis_id UUID NOT NULL REFERENCES public.knowledge_axes(id) ON DELETE CASCADE,
+  show_in_ranking BOOLEAN NOT NULL DEFAULT FALSE,
   enrolled_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, axis_id)
 );
@@ -179,6 +184,31 @@ CREATE TABLE IF NOT EXISTS public.attempt_answers (
   UNIQUE (attempt_id, question_id)
 );
 
+-- 14. Sessoes de Revisao Guiada de Pontos Fracos
+CREATE TABLE IF NOT EXISTS public.review_sessions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  axis_id UUID NOT NULL REFERENCES public.knowledge_axes(id) ON DELETE CASCADE,
+  status public.review_session_status NOT NULL DEFAULT 'IN_PROGRESS',
+  question_order JSONB NOT NULL,
+  option_orders JSONB NOT NULL,
+  question_count INT NOT NULL DEFAULT 0,
+  correct_count INT NOT NULL DEFAULT 0,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  completed_at TIMESTAMPTZ
+);
+
+-- 15. Respostas individuais por Sessao de Revisao Guiada
+CREATE TABLE IF NOT EXISTS public.review_answers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  session_id UUID NOT NULL REFERENCES public.review_sessions(id) ON DELETE CASCADE,
+  question_id UUID NOT NULL REFERENCES public.questions(id) ON DELETE CASCADE,
+  selected_option_id UUID REFERENCES public.question_options(id) ON DELETE SET NULL,
+  is_correct BOOLEAN NOT NULL DEFAULT FALSE,
+  answered_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (session_id, question_id)
+);
+
 -- -----------------------------------------------------------------------------
 -- Indices para consultas frequentes e FKs
 -- -----------------------------------------------------------------------------
@@ -196,6 +226,10 @@ CREATE INDEX IF NOT EXISTS idx_attempts_activity_user ON public.attempts(activit
 CREATE INDEX IF NOT EXISTS idx_attempts_user_id ON public.attempts(user_id);
 CREATE INDEX IF NOT EXISTS idx_attempt_answers_attempt_id ON public.attempt_answers(attempt_id);
 CREATE INDEX IF NOT EXISTS idx_attempt_answers_question_id ON public.attempt_answers(question_id);
+CREATE INDEX IF NOT EXISTS idx_review_sessions_user_axis ON public.review_sessions(user_id, axis_id);
+CREATE INDEX IF NOT EXISTS idx_review_sessions_user_completed ON public.review_sessions(user_id, completed_at);
+CREATE INDEX IF NOT EXISTS idx_review_answers_session_id ON public.review_answers(session_id);
+CREATE INDEX IF NOT EXISTS idx_review_answers_question_id ON public.review_answers(question_id);
 
 -- -----------------------------------------------------------------------------
 -- Triggers de atualizacao automatica de updated_at

@@ -122,6 +122,182 @@ REVOKE ALL ON FUNCTION public.private_resolve_activity_grade(UUID, UUID, public.
 REVOKE ALL ON FUNCTION public.private_can_show_feedback(public.feedback_policy, TIMESTAMPTZ, public.attempt_status) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.private_shuffle_uuid_array(UUID[], BOOLEAN) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION public.private_compute_student_gamification(p_user_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $fn$
+DECLARE
+  v_completed_attempts INT := 0;
+  v_completed_reviews INT := 0;
+  v_attempt_answers_count INT := 0;
+  v_attempt_correct_count INT := 0;
+  v_review_answers_count INT := 0;
+  v_review_correct_count INT := 0;
+  v_total_xp INT := 0;
+  v_level INT := 1;
+  v_best_streak INT := 0;
+  v_current_streak INT := 0;
+  v_studied_today BOOLEAN := FALSE;
+  v_last_study_at TIMESTAMPTZ := NULL;
+BEGIN
+  SELECT
+    COUNT(DISTINCT atp.id),
+    COUNT(aa.id),
+    COUNT(aa.id) FILTER (WHERE aa.is_correct = TRUE)
+  INTO v_completed_attempts, v_attempt_answers_count, v_attempt_correct_count
+  FROM public.attempts atp
+  LEFT JOIN public.attempt_answers aa ON aa.attempt_id = atp.id
+  WHERE atp.user_id = p_user_id
+    AND atp.status = 'SUBMITTED';
+
+  SELECT
+    COUNT(DISTINCT rs.id),
+    COUNT(ra.id),
+    COUNT(ra.id) FILTER (WHERE ra.is_correct = TRUE)
+  INTO v_completed_reviews, v_review_answers_count, v_review_correct_count
+  FROM public.review_sessions rs
+  LEFT JOIN public.review_answers ra ON ra.session_id = rs.id
+  WHERE rs.user_id = p_user_id
+    AND rs.status = 'COMPLETED';
+
+  v_total_xp :=
+    (COALESCE(v_completed_attempts, 0) * 25) +
+    (COALESCE(v_attempt_answers_count, 0) * 5) +
+    (COALESCE(v_attempt_correct_count, 0) * 10) +
+    (COALESCE(v_completed_reviews, 0) * 15) +
+    (COALESCE(v_review_answers_count, 0) * 3) +
+    (COALESCE(v_review_correct_count, 0) * 10);
+
+  v_level := FLOOR(v_total_xp::NUMERIC / 200.0)::INT + 1;
+
+  WITH study_days AS (
+    SELECT DISTINCT (atp.submitted_at AT TIME ZONE 'America/Sao_Paulo')::DATE AS study_date
+    FROM public.attempts atp
+    WHERE atp.user_id = p_user_id
+      AND atp.status = 'SUBMITTED'
+      AND atp.submitted_at IS NOT NULL
+    UNION
+    SELECT DISTINCT (rs.completed_at AT TIME ZONE 'America/Sao_Paulo')::DATE AS study_date
+    FROM public.review_sessions rs
+    WHERE rs.user_id = p_user_id
+      AND rs.status = 'COMPLETED'
+      AND rs.completed_at IS NOT NULL
+  ),
+  numbered AS (
+    SELECT
+      study_date,
+      (study_date - (ROW_NUMBER() OVER (ORDER BY study_date))::INT) AS grp
+    FROM study_days
+  ),
+  streaks AS (
+    SELECT
+      MAX(study_date) AS end_date,
+      COUNT(*)::INT AS len
+    FROM numbered
+    GROUP BY grp
+  )
+  SELECT
+    COALESCE((SELECT MAX(len) FROM streaks), 0),
+    COALESCE((
+      SELECT len
+      FROM streaks
+      WHERE end_date >= ((now() AT TIME ZONE 'America/Sao_Paulo')::DATE - 1)
+      ORDER BY end_date DESC
+      LIMIT 1
+    ), 0),
+    EXISTS (
+      SELECT 1
+      FROM study_days
+      WHERE study_date = (now() AT TIME ZONE 'America/Sao_Paulo')::DATE
+    )
+  INTO v_best_streak, v_current_streak, v_studied_today;
+
+  SELECT MAX(ts)
+  INTO v_last_study_at
+  FROM (
+    SELECT MAX(submitted_at) AS ts
+    FROM public.attempts
+    WHERE user_id = p_user_id
+      AND status = 'SUBMITTED'
+    UNION ALL
+    SELECT MAX(completed_at) AS ts
+    FROM public.review_sessions
+    WHERE user_id = p_user_id
+      AND status = 'COMPLETED'
+  ) t;
+
+  RETURN jsonb_build_object(
+    'totalXp', v_total_xp,
+    'level', v_level,
+    'currentStreak', v_current_streak,
+    'bestStreak', v_best_streak,
+    'studiedToday', v_studied_today,
+    'lastStudyAt', v_last_study_at,
+    'completedAttempts', COALESCE(v_completed_attempts, 0),
+    'completedReviews', COALESCE(v_completed_reviews, 0),
+    'totalCorrectAnswers', COALESCE(v_attempt_correct_count, 0) + COALESCE(v_review_correct_count, 0)
+  );
+END;
+$fn$;
+
+CREATE OR REPLACE FUNCTION public.private_compute_axis_xp(
+  p_user_id UUID,
+  p_axis_id UUID,
+  p_since TIMESTAMPTZ DEFAULT NULL
+)
+RETURNS INT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $fn$
+DECLARE
+  v_completed_attempts INT := 0;
+  v_attempt_answers_count INT := 0;
+  v_attempt_correct_count INT := 0;
+  v_completed_reviews INT := 0;
+  v_review_answers_count INT := 0;
+  v_review_correct_count INT := 0;
+BEGIN
+  SELECT
+    COUNT(DISTINCT atp.id),
+    COUNT(aa.id),
+    COUNT(aa.id) FILTER (WHERE aa.is_correct = TRUE)
+  INTO v_completed_attempts, v_attempt_answers_count, v_attempt_correct_count
+  FROM public.attempts atp
+  JOIN public.activities act ON act.id = atp.activity_id
+  LEFT JOIN public.attempt_answers aa ON aa.attempt_id = atp.id
+  WHERE atp.user_id = p_user_id
+    AND act.axis_id = p_axis_id
+    AND atp.status = 'SUBMITTED'
+    AND (p_since IS NULL OR atp.submitted_at >= p_since);
+
+  SELECT
+    COUNT(DISTINCT rs.id),
+    COUNT(ra.id),
+    COUNT(ra.id) FILTER (WHERE ra.is_correct = TRUE)
+  INTO v_completed_reviews, v_review_answers_count, v_review_correct_count
+  FROM public.review_sessions rs
+  LEFT JOIN public.review_answers ra ON ra.session_id = rs.id
+  WHERE rs.user_id = p_user_id
+    AND rs.axis_id = p_axis_id
+    AND rs.status = 'COMPLETED'
+    AND (p_since IS NULL OR rs.completed_at >= p_since);
+
+  RETURN
+    (COALESCE(v_completed_attempts, 0) * 25) +
+    (COALESCE(v_attempt_answers_count, 0) * 5) +
+    (COALESCE(v_attempt_correct_count, 0) * 10) +
+    (COALESCE(v_completed_reviews, 0) * 15) +
+    (COALESCE(v_review_answers_count, 0) * 3) +
+    (COALESCE(v_review_correct_count, 0) * 10);
+END;
+$fn$;
+
+REVOKE ALL ON FUNCTION public.private_compute_student_gamification(UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.private_compute_axis_xp(UUID, UUID, TIMESTAMPTZ) FROM PUBLIC;
+
 -- =============================================================================
 -- RPCs DO ESTUDANTE
 -- =============================================================================
@@ -194,7 +370,27 @@ BEGIN
         END,
         'totalGradedActivities', COALESCE(ast.total_graded, 0),
         'completedGradedActivities', COALESCE(ast.completed_graded, 0),
-        'pendingCount', COALESCE(ast.pending_count, 0)
+        'pendingCount', COALESCE(ast.pending_count, 0),
+        'answeredQuestionsCount', (
+          SELECT COUNT(aa.id)
+          FROM public.attempt_answers aa
+          JOIN public.attempts atp ON atp.id = aa.attempt_id AND atp.status = 'SUBMITTED'
+          JOIN public.questions q ON q.id = aa.question_id AND q.axis_id = ma.id
+          WHERE atp.user_id = v_user.id
+        ),
+        'topicMasteryPct', (
+          SELECT CASE
+            WHEN COUNT(aa.id) = 0 THEN NULL
+            ELSE ROUND(
+              (COUNT(aa.id) FILTER (WHERE aa.is_correct = TRUE)::NUMERIC / COUNT(aa.id)::NUMERIC) * 100.0,
+              1
+            )
+          END
+          FROM public.attempt_answers aa
+          JOIN public.attempts atp ON atp.id = aa.attempt_id AND atp.status = 'SUBMITTED'
+          JOIN public.questions q ON q.id = aa.question_id AND q.axis_id = ma.id
+          WHERE atp.user_id = v_user.id
+        )
       )
       ORDER BY COALESCE(ma.code, ''), ma.name
     ),
@@ -266,7 +462,8 @@ BEGIN
   RETURN jsonb_build_object(
     'enrolledAxes', v_enrolled_axes,
     'availableAxes', v_available_axes,
-    'pendingActivities', v_pending
+    'pendingActivities', v_pending,
+    'gamification', public.private_compute_student_gamification(v_user.id)
   );
 END;
 $fn$;
@@ -344,12 +541,22 @@ DECLARE
   v_axis public.knowledge_axes%ROWTYPE;
   v_activities JSONB;
   v_average NUMERIC(4,2);
+  v_show_in_ranking BOOLEAN := FALSE;
+  v_topic_progress JSONB;
+  v_weak_questions_count INT := 0;
 BEGIN
   v_user := public.private_require_student(p_token);
 
   IF NOT public.student_can_access_axis(v_user.id, p_axis_id) THEN
     RAISE EXCEPTION 'FORBIDDEN: Inscreva-se neste Eixo de Conhecimento para acessá-lo.';
   END IF;
+
+  SELECT COALESCE(ae.show_in_ranking, FALSE)
+  INTO v_show_in_ranking
+  FROM public.axis_enrollments ae
+  WHERE ae.user_id = v_user.id
+    AND ae.axis_id = p_axis_id
+  LIMIT 1;
 
   SELECT *
   INTO v_axis
@@ -430,6 +637,75 @@ BEGIN
   WHERE act.axis_id = p_axis_id
     AND act.published = TRUE;
 
+  WITH official_stats AS (
+    SELECT
+      qt.topic_id,
+      COUNT(aa.id)::INT AS official_total,
+      COUNT(aa.id) FILTER (WHERE aa.is_correct = TRUE)::INT AS official_correct
+    FROM public.question_topics qt
+    JOIN public.questions q ON q.id = qt.question_id AND q.axis_id = p_axis_id
+    JOIN public.attempt_answers aa ON aa.question_id = q.id
+    JOIN public.attempts atp ON atp.id = aa.attempt_id
+      AND atp.user_id = v_user.id
+      AND atp.status = 'SUBMITTED'
+    GROUP BY qt.topic_id
+  ),
+  review_stats AS (
+    SELECT
+      qt.topic_id,
+      COUNT(ra.id)::INT AS review_total,
+      COUNT(ra.id) FILTER (WHERE ra.is_correct = TRUE)::INT AS review_correct
+    FROM public.question_topics qt
+    JOIN public.questions q ON q.id = qt.question_id AND q.axis_id = p_axis_id
+    JOIN public.review_answers ra ON ra.question_id = q.id
+    JOIN public.review_sessions rs ON rs.id = ra.session_id
+      AND rs.user_id = v_user.id
+      AND rs.status = 'COMPLETED'
+    GROUP BY qt.topic_id
+  )
+  SELECT COALESCE(
+    jsonb_agg(
+      jsonb_build_object(
+        'topicId', t.id,
+        'parentTopicId', t.parent_topic_id,
+        'code', t.code,
+        'name', t.name,
+        'orderIndex', t.order_index,
+        'officialTotal', COALESCE(os.official_total, 0),
+        'officialCorrect', COALESCE(os.official_correct, 0),
+        'officialAccuracyPct', CASE
+          WHEN COALESCE(os.official_total, 0) = 0 THEN NULL
+          ELSE ROUND((os.official_correct::NUMERIC / os.official_total::NUMERIC) * 100.0, 1)
+        END,
+        'reviewTotal', COALESCE(rs.review_total, 0),
+        'reviewCorrect', COALESCE(rs.review_correct, 0)
+      )
+      ORDER BY t.order_index, COALESCE(t.code, ''), t.name
+    ),
+    '[]'::JSONB
+  )
+  INTO v_topic_progress
+  FROM public.topics t
+  LEFT JOIN official_stats os ON os.topic_id = t.id
+  LEFT JOIN review_stats rs ON rs.topic_id = t.id
+  WHERE t.axis_id = p_axis_id;
+
+  SELECT COUNT(*)::INT
+  INTO v_weak_questions_count
+  FROM public.questions q
+  WHERE q.axis_id = p_axis_id
+    AND EXISTS (SELECT 1 FROM public.question_options qo WHERE qo.question_id = q.id)
+    AND NOT EXISTS (
+      SELECT 1
+      FROM public.activity_questions aq
+      JOIN public.activities act ON act.id = aq.activity_id
+      WHERE aq.question_id = q.id
+        AND act.published = TRUE
+        AND act.mode = 'GRADED'
+        AND act.feedback_policy = 'AFTER_DEADLINE'
+        AND (act.ends_at IS NULL OR now() < act.ends_at)
+    );
+
   RETURN jsonb_build_object(
     'axis', jsonb_build_object(
       'id', v_axis.id,
@@ -443,6 +719,9 @@ BEGIN
         ELSE v_average >= v_axis.passing_grade
       END
     ),
+    'showInRanking', v_show_in_ranking,
+    'topicProgress', v_topic_progress,
+    'weakQuestionsCount', COALESCE(v_weak_questions_count, 0),
     'activities', v_activities
   );
 END;
@@ -1023,6 +1302,540 @@ BEGIN
 END;
 $fn$;
 
+-- 10. Opt-in de participacao no ranking de um Eixo
+CREATE OR REPLACE FUNCTION public.student_toggle_ranking_opt_in(
+  p_token TEXT,
+  p_axis_id UUID,
+  p_opt_in BOOLEAN
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $fn$
+DECLARE
+  v_user public.users%ROWTYPE;
+  v_opt_in BOOLEAN := COALESCE(p_opt_in, FALSE);
+BEGIN
+  v_user := public.private_require_student(p_token);
+
+  IF NOT public.student_can_access_axis(v_user.id, p_axis_id) THEN
+    RAISE EXCEPTION 'FORBIDDEN: Inscreva-se neste Eixo de Conhecimento para configurar o ranking.';
+  END IF;
+
+  UPDATE public.axis_enrollments
+  SET show_in_ranking = v_opt_in
+  WHERE user_id = v_user.id
+    AND axis_id = p_axis_id;
+
+  RETURN jsonb_build_object(
+    'ok', TRUE,
+    'axisId', p_axis_id,
+    'showInRanking', v_opt_in
+  );
+END;
+$fn$;
+
+-- 11. Ranking semanal e geral do Eixo (opt-in, exibe apenas displayName)
+CREATE OR REPLACE FUNCTION public.student_get_axis_ranking(
+  p_token TEXT,
+  p_axis_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $fn$
+DECLARE
+  v_user public.users%ROWTYPE;
+  v_show_in_ranking BOOLEAN := FALSE;
+  v_week_start TIMESTAMPTZ;
+  v_weekly JSONB;
+  v_all_time JSONB;
+BEGIN
+  v_user := public.private_require_student(p_token);
+
+  IF NOT public.student_can_access_axis(v_user.id, p_axis_id) THEN
+    RAISE EXCEPTION 'FORBIDDEN: Inscreva-se neste Eixo de Conhecimento para ver o ranking.';
+  END IF;
+
+  SELECT COALESCE(ae.show_in_ranking, FALSE)
+  INTO v_show_in_ranking
+  FROM public.axis_enrollments ae
+  WHERE ae.user_id = v_user.id
+    AND ae.axis_id = p_axis_id
+  LIMIT 1;
+
+  v_week_start :=
+    (date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo') - INTERVAL '6 days')
+    AT TIME ZONE 'America/Sao_Paulo';
+
+  WITH participants AS (
+    SELECT
+      u.id AS student_id,
+      u.display_name,
+      public.private_compute_axis_xp(u.id, p_axis_id, v_week_start) AS weekly_xp,
+      public.private_compute_axis_xp(u.id, p_axis_id, NULL) AS total_axis_xp,
+      public.private_compute_student_gamification(u.id) AS gam
+    FROM public.axis_enrollments ae
+    JOIN public.users u ON u.id = ae.user_id
+    WHERE ae.axis_id = p_axis_id
+      AND ae.show_in_ranking = TRUE
+      AND u.role = 'STUDENT'
+      AND u.active = TRUE
+  ),
+  weekly_ranked AS (
+    SELECT
+      ROW_NUMBER() OVER (ORDER BY weekly_xp DESC, display_name ASC) AS rank_pos,
+      student_id,
+      display_name,
+      weekly_xp,
+      gam
+    FROM participants
+    ORDER BY rank_pos
+    LIMIT 20
+  ),
+  all_time_ranked AS (
+    SELECT
+      ROW_NUMBER() OVER (ORDER BY total_axis_xp DESC, display_name ASC) AS rank_pos,
+      student_id,
+      display_name,
+      total_axis_xp,
+      gam
+    FROM participants
+    ORDER BY rank_pos
+    LIMIT 20
+  )
+  SELECT
+    COALESCE(
+      (
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'rank', wr.rank_pos,
+            'studentId', wr.student_id,
+            'displayName', wr.display_name,
+            'isCurrentUser', wr.student_id = v_user.id,
+            'xp', wr.weekly_xp,
+            'level', COALESCE((wr.gam ->> 'level')::INT, 1),
+            'currentStreak', COALESCE((wr.gam ->> 'currentStreak')::INT, 0)
+          )
+          ORDER BY wr.rank_pos
+        )
+        FROM weekly_ranked wr
+      ),
+      '[]'::JSONB
+    ),
+    COALESCE(
+      (
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'rank', ar.rank_pos,
+            'studentId', ar.student_id,
+            'displayName', ar.display_name,
+            'isCurrentUser', ar.student_id = v_user.id,
+            'xp', ar.total_axis_xp,
+            'level', COALESCE((ar.gam ->> 'level')::INT, 1),
+            'currentStreak', COALESCE((ar.gam ->> 'currentStreak')::INT, 0)
+          )
+          ORDER BY ar.rank_pos
+        )
+        FROM all_time_ranked ar
+      ),
+      '[]'::JSONB
+    )
+  INTO v_weekly, v_all_time;
+
+  RETURN jsonb_build_object(
+    'showInRanking', v_show_in_ranking,
+    'weekly', v_weekly,
+    'allTime', v_all_time
+  );
+END;
+$fn$;
+
+-- 12. Iniciar sessao de Revisao Guiada (ANTI-COLA: nunca retorna gabarito)
+CREATE OR REPLACE FUNCTION public.student_start_review_session(
+  p_token TEXT,
+  p_axis_id UUID,
+  p_limit INT DEFAULT 5
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $fn$
+DECLARE
+  v_user public.users%ROWTYPE;
+  v_limit INT := LEAST(GREATEST(COALESCE(p_limit, 5), 1), 20);
+  v_question_ids UUID[];
+  v_question_order JSONB;
+  v_option_orders JSONB := '{}'::JSONB;
+  v_qid UUID;
+  v_opt_ids UUID[];
+  v_session public.review_sessions%ROWTYPE;
+  v_questions_payload JSONB;
+BEGIN
+  v_user := public.private_require_student(p_token);
+
+  IF NOT public.student_can_access_axis(v_user.id, p_axis_id) THEN
+    RAISE EXCEPTION 'FORBIDDEN: Inscreva-se neste Eixo de Conhecimento para iniciar uma revisão.';
+  END IF;
+
+  WITH weak_topics AS (
+    SELECT qt.topic_id
+    FROM public.question_topics qt
+    JOIN public.questions q ON q.id = qt.question_id AND q.axis_id = p_axis_id
+    JOIN public.attempt_answers aa ON aa.question_id = q.id
+    JOIN public.attempts atp ON atp.id = aa.attempt_id
+      AND atp.user_id = v_user.id
+      AND atp.status = 'SUBMITTED'
+    GROUP BY qt.topic_id
+    HAVING (COUNT(aa.id) FILTER (WHERE aa.is_correct = TRUE)::NUMERIC / GREATEST(COUNT(aa.id), 1)::NUMERIC) < 0.70
+  ),
+  question_recent_error AS (
+    SELECT
+      q.id AS question_id,
+      EXISTS (
+        SELECT 1
+        FROM public.attempt_answers aa
+        JOIN public.attempts atp ON atp.id = aa.attempt_id
+        WHERE atp.user_id = v_user.id
+          AND atp.status = 'SUBMITTED'
+          AND aa.question_id = q.id
+          AND aa.is_correct = FALSE
+      ) AS had_official_error,
+      EXISTS (
+        SELECT 1
+        FROM public.review_answers ra
+        JOIN public.review_sessions rs ON rs.id = ra.session_id
+        WHERE rs.user_id = v_user.id
+          AND ra.question_id = q.id
+          AND ra.is_correct = FALSE
+      ) AS had_review_error,
+      EXISTS (
+        SELECT 1
+        FROM public.question_topics qt
+        JOIN weak_topics wt ON wt.topic_id = qt.topic_id
+        WHERE qt.question_id = q.id
+      ) AS in_weak_topic
+    FROM public.questions q
+    WHERE q.axis_id = p_axis_id
+      AND EXISTS (SELECT 1 FROM public.question_options qo WHERE qo.question_id = q.id)
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.activity_questions aq
+        JOIN public.activities act ON act.id = aq.activity_id
+        WHERE aq.question_id = q.id
+          AND act.published = TRUE
+          AND act.mode = 'GRADED'
+          AND act.feedback_policy = 'AFTER_DEADLINE'
+          AND (act.ends_at IS NULL OR now() < act.ends_at)
+      )
+  ),
+  ranked AS (
+    SELECT
+      question_id,
+      CASE
+        WHEN had_official_error OR had_review_error THEN 1
+        WHEN in_weak_topic THEN 2
+        ELSE 3
+      END AS priority_tier
+    FROM question_recent_error
+    ORDER BY priority_tier ASC, random()
+    LIMIT v_limit
+  )
+  SELECT array_agg(question_id ORDER BY priority_tier ASC, random())
+  INTO v_question_ids
+  FROM ranked;
+
+  IF v_question_ids IS NULL OR array_length(v_question_ids, 1) IS NULL THEN
+    RAISE EXCEPTION 'NO_QUESTIONS: Não há questões disponíveis para revisão neste eixo no momento.';
+  END IF;
+
+  v_question_order := public.private_shuffle_uuid_array(v_question_ids, FALSE);
+
+  FOREACH v_qid IN ARRAY v_question_ids LOOP
+    SELECT array_agg(qo.id ORDER BY qo.order_index, qo.id)
+    INTO v_opt_ids
+    FROM public.question_options qo
+    WHERE qo.question_id = v_qid;
+
+    v_option_orders := v_option_orders || jsonb_build_object(
+      v_qid::TEXT,
+      public.private_shuffle_uuid_array(v_opt_ids, TRUE)
+    );
+  END LOOP;
+
+  INSERT INTO public.review_sessions (
+    user_id,
+    axis_id,
+    status,
+    question_order,
+    option_orders,
+    question_count,
+    correct_count
+  )
+  VALUES (
+    v_user.id,
+    p_axis_id,
+    'IN_PROGRESS',
+    v_question_order,
+    v_option_orders,
+    array_length(v_question_ids, 1),
+    0
+  )
+  RETURNING * INTO v_session;
+
+  SELECT COALESCE(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', q.id,
+        'type', q.type,
+        'promptMarkdown', q.prompt_markdown,
+        'imageUrl', q.image_url,
+        'topicNames', COALESCE(
+          (
+            SELECT jsonb_agg(t.name ORDER BY t.order_index, t.name)
+            FROM public.question_topics qt
+            JOIN public.topics t ON t.id = qt.topic_id
+            WHERE qt.question_id = q.id
+          ),
+          '[]'::JSONB
+        ),
+        'options', COALESCE(
+          (
+            SELECT jsonb_agg(
+              jsonb_build_object(
+                'id', qo.id,
+                'text', qo.text
+              )
+              ORDER BY opt_ord.pos
+            )
+            FROM jsonb_array_elements_text(
+              COALESCE(v_session.option_orders -> q.id::TEXT, '[]'::JSONB)
+            ) WITH ORDINALITY AS opt_ord(opt_id_text, pos)
+            JOIN public.question_options qo ON qo.id = opt_ord.opt_id_text::UUID
+          ),
+          '[]'::JSONB
+        )
+      )
+      ORDER BY q_ord.pos
+    ),
+    '[]'::JSONB
+  )
+  INTO v_questions_payload
+  FROM jsonb_array_elements_text(v_session.question_order) WITH ORDINALITY AS q_ord(q_id_text, pos)
+  JOIN public.questions q ON q.id = q_ord.q_id_text::UUID;
+
+  RETURN jsonb_build_object(
+    'session', jsonb_build_object(
+      'id', v_session.id,
+      'axisId', v_session.axis_id,
+      'status', v_session.status,
+      'questionCount', v_session.question_count,
+      'startedAt', v_session.started_at
+    ),
+    'questions', v_questions_payload
+  );
+END;
+$fn$;
+
+-- 13. Responder questao da Revisao Guiada com feedback imediato
+CREATE OR REPLACE FUNCTION public.student_answer_review_question(
+  p_token TEXT,
+  p_session_id UUID,
+  p_question_id UUID,
+  p_selected_option_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $fn$
+DECLARE
+  v_user public.users%ROWTYPE;
+  v_session public.review_sessions%ROWTYPE;
+  v_existing public.review_answers%ROWTYPE;
+  v_selected_correct BOOLEAN := FALSE;
+  v_correct_option_id UUID;
+  v_explanation TEXT;
+  v_answered_count INT := 0;
+  v_correct_count INT := 0;
+  v_session_completed BOOLEAN := FALSE;
+  v_xp_earned INT := 0;
+BEGIN
+  v_user := public.private_require_student(p_token);
+
+  SELECT *
+  INTO v_session
+  FROM public.review_sessions
+  WHERE id = p_session_id
+    AND user_id = v_user.id
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'NOT_FOUND: Sessão de revisão não encontrada.';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM jsonb_array_elements_text(v_session.question_order) AS q_id_text
+    WHERE q_id_text::UUID = p_question_id
+  ) THEN
+    RAISE EXCEPTION 'VALIDATION: Questão não pertence a esta sessão de revisão.';
+  END IF;
+
+  SELECT ra.*
+  INTO v_existing
+  FROM public.review_answers ra
+  WHERE ra.session_id = v_session.id
+    AND ra.question_id = p_question_id
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    IF v_session.status <> 'IN_PROGRESS' THEN
+      RAISE EXCEPTION 'SESSION_COMPLETED: Esta sessão de revisão já foi concluída.';
+    END IF;
+
+    SELECT qo.is_correct
+    INTO v_selected_correct
+    FROM public.question_options qo
+    WHERE qo.id = p_selected_option_id
+      AND qo.question_id = p_question_id
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'VALIDATION: Alternativa inválida para esta questão.';
+    END IF;
+
+    INSERT INTO public.review_answers (
+      session_id,
+      question_id,
+      selected_option_id,
+      is_correct
+    )
+    VALUES (
+      v_session.id,
+      p_question_id,
+      p_selected_option_id,
+      COALESCE(v_selected_correct, FALSE)
+    )
+    RETURNING * INTO v_existing;
+  END IF;
+
+  SELECT qo.id
+  INTO v_correct_option_id
+  FROM public.question_options qo
+  WHERE qo.question_id = p_question_id
+    AND qo.is_correct = TRUE
+  LIMIT 1;
+
+  SELECT q.explanation_markdown
+  INTO v_explanation
+  FROM public.questions q
+  WHERE q.id = p_question_id;
+
+  SELECT
+    COUNT(*)::INT,
+    COUNT(*) FILTER (WHERE ra.is_correct = TRUE)::INT
+  INTO v_answered_count, v_correct_count
+  FROM public.review_answers ra
+  WHERE ra.session_id = v_session.id;
+
+  IF v_answered_count >= v_session.question_count AND v_session.status = 'IN_PROGRESS' THEN
+    UPDATE public.review_sessions
+    SET status = 'COMPLETED',
+        correct_count = v_correct_count,
+        completed_at = now()
+    WHERE id = v_session.id
+    RETURNING * INTO v_session;
+  ELSE
+    UPDATE public.review_sessions
+    SET correct_count = v_correct_count
+    WHERE id = v_session.id
+    RETURNING * INTO v_session;
+  END IF;
+
+  v_session_completed := v_session.status = 'COMPLETED';
+  IF v_session_completed THEN
+    v_xp_earned := 15 + (v_answered_count * 3) + (v_correct_count * 10);
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', TRUE,
+    'questionId', p_question_id,
+    'selectedOptionId', v_existing.selected_option_id,
+    'isCorrect', v_existing.is_correct,
+    'correctOptionId', v_correct_option_id,
+    'explanationMarkdown', v_explanation,
+    'answeredCount', v_answered_count,
+    'questionCount', v_session.question_count,
+    'sessionCompleted', v_session_completed,
+    'correctCount', v_correct_count,
+    'xpEarned', v_xp_earned
+  );
+END;
+$fn$;
+
+-- 14. Concluir manualmente uma sessao de Revisao Guiada
+CREATE OR REPLACE FUNCTION public.student_complete_review_session(
+  p_token TEXT,
+  p_session_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $fn$
+DECLARE
+  v_user public.users%ROWTYPE;
+  v_session public.review_sessions%ROWTYPE;
+  v_answered_count INT := 0;
+  v_correct_count INT := 0;
+  v_xp_earned INT := 0;
+BEGIN
+  v_user := public.private_require_student(p_token);
+
+  SELECT *
+  INTO v_session
+  FROM public.review_sessions
+  WHERE id = p_session_id
+    AND user_id = v_user.id
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'NOT_FOUND: Sessão de revisão não encontrada.';
+  END IF;
+
+  SELECT
+    COUNT(*)::INT,
+    COUNT(*) FILTER (WHERE ra.is_correct = TRUE)::INT
+  INTO v_answered_count, v_correct_count
+  FROM public.review_answers ra
+  WHERE ra.session_id = v_session.id;
+
+  IF v_session.status = 'IN_PROGRESS' THEN
+    UPDATE public.review_sessions
+    SET status = 'COMPLETED',
+        correct_count = v_correct_count,
+        completed_at = COALESCE(completed_at, now())
+    WHERE id = v_session.id
+    RETURNING * INTO v_session;
+  END IF;
+
+  v_xp_earned := 15 + (v_answered_count * 3) + (v_correct_count * 10);
+
+  RETURN jsonb_build_object(
+    'sessionId', v_session.id,
+    'status', v_session.status,
+    'answeredCount', v_answered_count,
+    'questionCount', v_session.question_count,
+    'correctCount', v_correct_count,
+    'xpEarned', v_xp_earned
+  );
+END;
+$fn$;
+
 -- =============================================================================
 -- RPCs DO ADMINISTRADOR
 -- =============================================================================
@@ -1418,6 +2231,7 @@ BEGIN
         'displayName', u.display_name,
         'active', u.active,
         'createdAt', u.created_at,
+        'engagement', public.private_compute_student_gamification(u.id),
         'axes', COALESCE(
           (
             SELECT jsonb_agg(
@@ -1961,6 +2775,16 @@ BEGIN
           WHERE a.axis_id = p_axis_id
             AND a.mode = 'GRADED'
         ),
+        'axisXp', public.private_compute_axis_xp(u.id, p_axis_id, NULL),
+        'currentStreak', COALESCE((public.private_compute_student_gamification(u.id) ->> 'currentStreak')::INT, 0),
+        'completedReviews', (
+          SELECT COUNT(*)::INT
+          FROM public.review_sessions rs
+          WHERE rs.user_id = u.id
+            AND rs.axis_id = p_axis_id
+            AND rs.status = 'COMPLETED'
+        ),
+        'lastStudyAt', (public.private_compute_student_gamification(u.id) ->> 'lastStudyAt'),
         'isPassing', (
           SELECT CASE
             WHEN AVG(public.private_resolve_activity_grade(u.id, a.id, a.grade_policy)) IS NULL THEN NULL
@@ -2051,6 +2875,11 @@ GRANT EXECUTE ON FUNCTION public.student_save_answer(TEXT, UUID, UUID, UUID) TO 
 GRANT EXECUTE ON FUNCTION public.student_submit_attempt(TEXT, UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.student_get_attempt_result(TEXT, UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.student_get_diagnostics(TEXT, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.student_toggle_ranking_opt_in(TEXT, UUID, BOOLEAN) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.student_get_axis_ranking(TEXT, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.student_start_review_session(TEXT, UUID, INT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.student_answer_review_question(TEXT, UUID, UUID, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.student_complete_review_session(TEXT, UUID) TO anon, authenticated;
 
 GRANT EXECUTE ON FUNCTION public.admin_get_dashboard(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_list_axes(TEXT) TO anon, authenticated;

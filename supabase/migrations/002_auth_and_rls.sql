@@ -1,10 +1,10 @@
 -- =============================================================================
 -- Sala do Templo (time-chamber) — 002_auth_and_rls.sql
--- RLS restritivo em todas as 13 tabelas + autenticacao via RPC (sem auto-cadastro)
+-- RLS restritivo em todas as 15 tabelas + autenticacao via RPC (sem auto-cadastro)
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
--- Ativar RLS em TODAS as 13 tabelas public.* sem politicas permissivas para anon
+-- Ativar RLS em TODAS as 15 tabelas public.* sem politicas permissivas para anon
 -- -----------------------------------------------------------------------------
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_sessions ENABLE ROW LEVEL SECURITY;
@@ -19,6 +19,8 @@ ALTER TABLE public.activities ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.activity_questions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.attempts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.attempt_answers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.review_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.review_answers ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
 

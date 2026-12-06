@@ -48,6 +48,9 @@ const StudentDiagnosticsPage = lazy(() =>
     default: m.StudentDiagnosticsPage,
   })),
 );
+const StudentReviewPage = lazy(() =>
+  import("@/pages/aluno/StudentReviewPage").then((m) => ({ default: m.StudentReviewPage })),
+);
 const StudentProfilePage = lazy(() =>
   import("@/pages/aluno/StudentProfilePage").then((m) => ({ default: m.StudentProfilePage })),
 );
@@ -110,6 +113,7 @@ export function App() {
               >
                 <Route index element={<StudentDashboardPage />} />
                 <Route path="eixos/:axisId" element={<StudentAxisPage />} />
+                <Route path="eixos/:axisId/revisao" element={<StudentReviewPage />} />
                 <Route path="atividades/:activityId" element={<StudentActivityPage />} />
                 <Route path="tentativas/:attemptId" element={<StudentActivityPage />} />
                 <Route path="desempenho" element={<StudentDiagnosticsPage />} />

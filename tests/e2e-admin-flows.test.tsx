@@ -256,6 +256,17 @@ describe("Fluxos E2E do Administrador", () => {
                 active: true,
                 createdAt: "2026-04-01T10:00:00Z",
                 axes: [{ id: "ax-1", code: "LOG-01", name: "Lógica de Programação" }],
+                engagement: {
+                  totalXp: 320,
+                  level: 2,
+                  currentStreak: 4,
+                  bestStreak: 6,
+                  studiedToday: true,
+                  lastStudyAt: "2026-12-06T12:00:00Z",
+                  completedAttempts: 3,
+                  completedReviews: 2,
+                  totalCorrectAnswers: 15,
+                },
               },
             ]
           : [];
@@ -302,6 +313,8 @@ describe("Fluxos E2E do Administrador", () => {
       });
       expect(screen.getByText(/Usuário: @ana\.clara \| PIN: 482910/i)).toBeTruthy();
       expect(screen.getByText("Lógica de Programação")).toBeTruthy();
+      expect(screen.getByText(/Nv\. 2 · 320 XP/i)).toBeTruthy();
+      expect(screen.getByText(/2 rev\./i)).toBeTruthy();
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Reset PIN/i }));
@@ -394,6 +407,9 @@ describe("Fluxos E2E do Administrador", () => {
               displayName: "Ana Clara",
               grades: { "act-1": 8.5 },
               average: 8.5,
+              axisXp: 180,
+              currentStreak: 4,
+              completedReviews: 2,
               isPassing: true,
             },
           ],

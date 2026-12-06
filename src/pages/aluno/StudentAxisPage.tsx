@@ -1,11 +1,25 @@
-import { ArrowLeft, ClipboardCheck, LogOut, PlayCircle } from "lucide-react";
+import {
+  ArrowLeft,
+  ClipboardCheck,
+  Flame,
+  Layers,
+  LogOut,
+  PlayCircle,
+  Sparkles,
+  Trophy,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Banner } from "@/components/Banner";
 import { EmptyState, LoadingState } from "@/components/LoadingState";
 import { useToast } from "@/contexts/ToastContext";
 import { rpcCall } from "@/lib/supabase";
-import type { StudentAxisActivityItem, StudentAxisDetailResponse } from "@/types/domain";
+import type {
+  StudentAxisActivityItem,
+  StudentAxisDetailResponse,
+  StudentAxisRankingResponse,
+  StudentTopicProgressItem,
+} from "@/types/domain";
 
 function ActivityCard({ act }: { act: StudentAxisActivityItem }) {
   const attemptsDone = act.attempts.filter((a) => a.status === "SUBMITTED").length;
@@ -86,6 +100,9 @@ export function StudentAxisPage() {
   const navigate = useNavigate();
 
   const [detail, setDetail] = useState<StudentAxisDetailResponse | null>(null);
+  const [ranking, setRanking] = useState<StudentAxisRankingResponse | null>(null);
+  const [rankingPeriod, setRankingPeriod] = useState<"weekly" | "allTime">("weekly");
+  const [togglingRanking, setTogglingRanking] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -98,12 +115,49 @@ export function StudentAxisPage() {
         p_axis_id: axisId,
       });
       setDetail(res);
+      try {
+        const rankRes = await rpcCall<StudentAxisRankingResponse>("student_get_axis_ranking", {
+          p_axis_id: axisId,
+        });
+        setRanking(rankRes);
+      } catch {
+        setRanking(null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao carregar eixo de conhecimento.");
     } finally {
       setLoading(false);
     }
   }, [axisId]);
+
+  const handleToggleRanking = async (nextOptIn: boolean) => {
+    if (!axisId || togglingRanking) return;
+    setTogglingRanking(true);
+    try {
+      await rpcCall("student_toggle_ranking_opt_in", {
+        p_axis_id: axisId,
+        p_opt_in: nextOptIn,
+      });
+      const rankRes = await rpcCall<StudentAxisRankingResponse>("student_get_axis_ranking", {
+        p_axis_id: axisId,
+      });
+      setRanking(rankRes);
+      setDetail((prev) => (prev ? { ...prev, showInRanking: nextOptIn } : prev));
+      showToast({
+        type: "success",
+        message: nextOptIn
+          ? "Você entrou no ranking deste eixo."
+          : "Sua participação no ranking foi ocultada.",
+      });
+    } catch (err) {
+      showToast({
+        type: "error",
+        message: err instanceof Error ? err.message : "Erro ao atualizar preferência de ranking.",
+      });
+    } finally {
+      setTogglingRanking(false);
+    }
+  };
 
   useEffect(() => {
     void loadAxis();
@@ -142,6 +196,37 @@ export function StudentAxisPage() {
 
   const graded = detail.activities.filter((a) => a.mode === "GRADED");
   const practice = detail.activities.filter((a) => a.mode === "PRACTICE");
+  const topicProgress = detail.topicProgress ?? [];
+  const rootTopics = topicProgress.filter((t) => !t.parentTopicId);
+  const subTopicsByParent = new Map<string, StudentTopicProgressItem[]>();
+  for (const topic of topicProgress) {
+    if (topic.parentTopicId) {
+      const list = subTopicsByParent.get(topic.parentTopicId) ?? [];
+      list.push(topic);
+      subTopicsByParent.set(topic.parentTopicId, list);
+    }
+  }
+  const orderedTopics: Array<{ item: StudentTopicProgressItem; depth: number }> = [];
+  for (const root of rootTopics) {
+    orderedTopics.push({ item: root, depth: 0 });
+    for (const child of subTopicsByParent.get(root.topicId) ?? []) {
+      orderedTopics.push({ item: child, depth: 1 });
+    }
+  }
+  const insertedIds = new Set(orderedTopics.map((t) => t.item.topicId));
+  for (const orphan of topicProgress) {
+    if (!insertedIds.has(orphan.topicId)) {
+      orderedTopics.push({ item: orphan, depth: 0 });
+    }
+  }
+
+  const weakQuestionsAvailable = detail.weakQuestionsCount ?? 0;
+  const activeRankingRows = ranking
+    ? rankingPeriod === "weekly"
+      ? ranking.weekly
+      : ranking.allTime
+    : [];
+  const showInRanking = ranking?.showInRanking ?? detail.showInRanking ?? false;
 
   return (
     <div className="space-y-6">
@@ -199,6 +284,42 @@ export function StudentAxisPage() {
         </div>
       </section>
 
+      <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-2 text-sm font-bold text-amber-950">
+              <Sparkles className="h-4 w-4 text-amber-700" aria-hidden="true" />
+              Revisão Guiada de Pontos Fracos
+            </div>
+            <p className="text-xs text-amber-900/90">
+              Pratique questões que você errou e tópicos críticos com feedback imediato, sem alterar
+              suas notas oficiais.
+            </p>
+          </div>
+          {weakQuestionsAvailable > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              <Link
+                to={`/aluno/eixos/${detail.axis.id}/revisao?limit=5`}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                <PlayCircle className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                Revisão rápida (5 questões)
+              </Link>
+              <Link
+                to={`/aluno/eixos/${detail.axis.id}/revisao?limit=10`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100/60"
+              >
+                Revisão completa (10 questões)
+              </Link>
+            </div>
+          ) : (
+            <span className="rounded-xl bg-white/80 px-3 py-1.5 text-xs font-medium text-amber-900">
+              Nenhuma questão elegível para revisão no momento
+            </span>
+          )}
+        </div>
+      </section>
+
       {detail.activities.length === 0 ? (
         <EmptyState
           icon={ClipboardCheck}
@@ -234,6 +355,154 @@ export function StudentAxisPage() {
           ) : null}
         </div>
       )}
+
+      {orderedTopics.length > 0 ? (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Layers className="h-4 w-4 text-amber-600" aria-hidden="true" />
+              <h2 className="text-base font-bold text-slate-900">Trilha de Domínio por Tópico</h2>
+            </div>
+            <span className="text-xs text-slate-500">
+              Baseado nas atividades oficiais (+ reforço na Revisão Guiada)
+            </span>
+          </div>
+
+          <div className="mt-4 space-y-3">
+            {orderedTopics.map(({ item, depth }) => {
+              const pct = item.officialAccuracyPct;
+              const barColor =
+                pct === null
+                  ? "bg-slate-300"
+                  : pct >= 70
+                    ? "bg-emerald-500"
+                    : pct >= 50
+                      ? "bg-amber-500"
+                      : "bg-rose-500";
+              return (
+                <div
+                  key={item.topicId}
+                  className={depth > 0 ? "border-l-2 border-slate-200 pl-4" : ""}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-800">
+                      {item.code ? `${item.code} — ` : ""}
+                      {item.name}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2 text-slate-600">
+                      {item.reviewTotal > 0 ? (
+                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                          Revisão: {item.reviewCorrect}/{item.reviewTotal}
+                        </span>
+                      ) : null}
+                      <span className="font-semibold text-slate-800">
+                        {pct !== null
+                          ? `${pct.toFixed(0)}% (${item.officialCorrect}/${item.officialTotal})`
+                          : "Sem tentativas"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className={`h-full rounded-full transition-all ${barColor}`}
+                      style={{ width: `${pct !== null ? Math.max(4, pct) : 0}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {ranking ? (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Trophy className="h-4 w-4 text-amber-600" aria-hidden="true" />
+              <h2 className="text-base font-bold text-slate-900">Ranking do Eixo</h2>
+            </div>
+
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={showInRanking}
+                disabled={togglingRanking}
+                onChange={(e) => void handleToggleRanking(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-amber-600"
+              />
+              Participar do ranking deste eixo
+            </label>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-slate-500">
+              Exibe apenas seu nome de exibição para quem optar por participar.
+            </p>
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setRankingPeriod("weekly")}
+                className={`rounded-lg px-3 py-1 transition ${
+                  rankingPeriod === "weekly"
+                    ? "bg-slate-900 text-amber-400"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Semanal (7 dias)
+              </button>
+              <button
+                type="button"
+                onClick={() => setRankingPeriod("allTime")}
+                className={`rounded-lg px-3 py-1 transition ${
+                  rankingPeriod === "allTime"
+                    ? "bg-slate-900 text-amber-400"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Geral
+              </button>
+            </div>
+          </div>
+
+          {activeRankingRows.length === 0 ? (
+            <p className="mt-4 text-xs text-slate-500">
+              Nenhum participante optou por aparecer no ranking deste eixo ainda.
+            </p>
+          ) : (
+            <div className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
+              {activeRankingRows.map((entry) => (
+                <div
+                  key={entry.studentId}
+                  className={`flex items-center justify-between gap-3 px-4 py-2.5 text-sm ${
+                    entry.isCurrentUser ? "bg-amber-50/70 font-semibold" : "bg-white"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="w-6 text-center font-mono text-xs font-bold text-slate-500">
+                      #{entry.rank}
+                    </span>
+                    <span className="truncate text-slate-900">
+                      {entry.displayName}
+                      {entry.isCurrentUser ? " (Você)" : ""}
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                      Nv. {entry.level}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3 text-xs">
+                    <span className="inline-flex items-center gap-1 text-amber-700">
+                      <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                      {entry.currentStreak}d
+                    </span>
+                    <span className="font-mono font-bold text-slate-900">{entry.xp} XP</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : null}
     </div>
   );
 }

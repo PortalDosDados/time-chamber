@@ -1,9 +1,10 @@
-import { KeyRound, Search, Trash2, UserPlus, Users } from "lucide-react";
+import { Flame, KeyRound, Search, Trash2, UserPlus, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { z } from "zod";
 import { Banner } from "@/components/Banner";
 import { EmptyState, LoadingState } from "@/components/LoadingState";
 import { useToast } from "@/contexts/ToastContext";
+import { formatRelativeStudyDate } from "@/lib/gamification";
 import { rpcCall } from "@/lib/supabase";
 import type { AdminStudentSummary, StudentPinResetResult } from "@/types/domain";
 
@@ -279,6 +280,7 @@ export function AdminStudentsPage() {
                 <th className="px-4 py-3">Usuário</th>
                 <th className="px-4 py-3">Nome</th>
                 <th className="px-4 py-3">Eixos inscritos</th>
+                <th className="px-4 py-3">Engajamento</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Ações</th>
               </tr>
@@ -294,6 +296,27 @@ export function AdminStudentsPage() {
                     {student.axes.length > 0
                       ? student.axes.map((a) => a.name).join(", ")
                       : "Nenhum eixo"}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-600">
+                    {student.engagement ? (
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2 font-semibold text-slate-800">
+                          <span className="inline-flex items-center gap-0.5 text-amber-700">
+                            <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                            {student.engagement.currentStreak}d
+                          </span>
+                          <span>
+                            Nv. {student.engagement.level} · {student.engagement.totalXp} XP
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          {student.engagement.completedReviews} rev. ·{" "}
+                          {formatRelativeStudyDate(student.engagement.lastStudyAt)}
+                        </p>
+                      </div>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <button

@@ -11,6 +11,7 @@ import { StudentDashboardPage } from "@/pages/aluno/StudentDashboardPage";
 import { StudentDiagnosticsPage } from "@/pages/aluno/StudentDiagnosticsPage";
 import { StudentLayout } from "@/pages/aluno/StudentLayout";
 import { StudentProfilePage } from "@/pages/aluno/StudentProfilePage";
+import { StudentReviewPage } from "@/pages/aluno/StudentReviewPage";
 
 const mockRpcCall = vi.fn();
 
@@ -40,6 +41,7 @@ function renderStudentApp(initialEntries: string[]) {
             >
               <Route index element={<StudentDashboardPage />} />
               <Route path="eixos/:axisId" element={<StudentAxisPage />} />
+              <Route path="eixos/:axisId/revisao" element={<StudentReviewPage />} />
               <Route path="atividades/:activityId" element={<StudentActivityPage />} />
               <Route path="tentativas/:attemptId" element={<StudentActivityPage />} />
               <Route path="desempenho" element={<StudentDiagnosticsPage />} />
@@ -448,6 +450,184 @@ describe("Fluxos E2E do Estudante", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /Entrar na Sala do Templo/i })).toBeTruthy();
       expect(window.localStorage.getItem("sala_do_templo_session_token")).toBeNull();
+    });
+  });
+
+  it("exibe gamificação no dashboard, trilha/ranking opt-in no eixo e fluxo de Revisão Guiada com feedback imediato", async () => {
+    window.localStorage.setItem("sala_do_templo_session_token", "student-token");
+    let showInRanking = false;
+
+    mockRpcCall.mockImplementation(async (fnName: string, params?: Record<string, unknown>) => {
+      if (fnName === "auth_me") return { user: STUDENT_USER };
+      if (fnName === "student_get_dashboard") {
+        return {
+          enrolledAxes: [
+            {
+              id: "ax-1",
+              code: "LOG-01",
+              name: "Lógica de Programação",
+              description: "Fundamentos.",
+              passingGrade: 7,
+              enrolledAt: "2026-12-01T10:00:00Z",
+              average: 8.5,
+              isPassing: true,
+              totalGradedActivities: 1,
+              completedGradedActivities: 1,
+              pendingCount: 0,
+              answeredQuestionsCount: 5,
+              topicMasteryPct: 80,
+            },
+          ],
+          availableAxes: [],
+          pendingActivities: [],
+          gamification: {
+            totalXp: 240,
+            level: 2,
+            currentStreak: 3,
+            bestStreak: 5,
+            studiedToday: true,
+            lastStudyAt: "2026-12-06T15:00:00Z",
+            completedAttempts: 2,
+            completedReviews: 1,
+            totalCorrectAnswers: 10,
+          },
+        };
+      }
+      if (fnName === "student_get_axis_detail") {
+        return {
+          axis: {
+            id: "ax-1",
+            code: "LOG-01",
+            name: "Lógica de Programação",
+            description: "Fundamentos.",
+            passingGrade: 7,
+            average: 8.5,
+            isPassing: true,
+          },
+          showInRanking,
+          weakQuestionsCount: 2,
+          topicProgress: [
+            {
+              topicId: "t-1",
+              parentTopicId: null,
+              code: "1",
+              name: "Algoritmos",
+              orderIndex: 1,
+              officialTotal: 4,
+              officialCorrect: 3,
+              officialAccuracyPct: 75,
+              reviewTotal: 1,
+              reviewCorrect: 1,
+            },
+          ],
+          activities: [],
+        };
+      }
+      if (fnName === "student_get_axis_ranking") {
+        return {
+          showInRanking,
+          weekly: showInRanking
+            ? [
+                {
+                  rank: 1,
+                  studentId: "stu-1",
+                  displayName: "Ana Clara",
+                  isCurrentUser: true,
+                  xp: 240,
+                  level: 2,
+                  currentStreak: 3,
+                },
+              ]
+            : [],
+          allTime: [],
+        };
+      }
+      if (fnName === "student_toggle_ranking_opt_in") {
+        showInRanking = Boolean(params?.p_opt_in);
+        return { ok: true, axisId: "ax-1", showInRanking };
+      }
+      if (fnName === "student_start_review_session") {
+        return {
+          session: {
+            id: "rev-1",
+            axisId: "ax-1",
+            status: "IN_PROGRESS",
+            questionCount: 1,
+            startedAt: "2026-12-06T15:00:00Z",
+          },
+          questions: [
+            {
+              id: "q-1",
+              type: "TRUE_FALSE",
+              promptMarkdown: "Uma constante não pode ser reatribuída.",
+              imageUrl: null,
+              topicNames: ["Algoritmos"],
+              options: [
+                { id: "opt-true", text: "Verdadeiro" },
+                { id: "opt-false", text: "Falso" },
+              ],
+            },
+          ],
+        };
+      }
+      if (fnName === "student_answer_review_question") {
+        return {
+          ok: true,
+          questionId: "q-1",
+          selectedOptionId: "opt-true",
+          isCorrect: true,
+          correctOptionId: "opt-true",
+          explanationMarkdown: "Correto: `const` impede reatribuição.",
+          answeredCount: 1,
+          questionCount: 1,
+          sessionCompleted: true,
+          correctCount: 1,
+          xpEarned: 28,
+        };
+      }
+      throw new Error(`RPC inesperada: ${fnName}`);
+    });
+
+    renderStudentApp(["/aluno"]);
+
+    await waitFor(() => {
+      expect(screen.getByText(/3 dia\(s\)/i)).toBeTruthy();
+      expect(screen.getByText(/Nível 2 · Aprendiz/i)).toBeTruthy();
+      expect(screen.getByText(/Domínio dos tópicos/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("Lógica de Programação"));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Trilha de Domínio por Tópico/i)).toBeTruthy();
+      expect(screen.getByText(/Revisão: 1\/1/i)).toBeTruthy();
+      expect(screen.getByText(/Ranking do Eixo/i)).toBeTruthy();
+    });
+
+    const optInCheckbox = screen.getByLabelText(/Participar do ranking deste eixo/i);
+    fireEvent.click(optInCheckbox);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Ana Clara \(Você\)/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("link", { name: /Revisão rápida \(5 questões\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Uma constante não pode ser reatribuída\./i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Verdadeiro" }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Resposta correta! Excelente reforço\./i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Ver resumo final/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Revisão Guiada Concluída!/i)).toBeTruthy();
+      expect(screen.getByText("+28 XP")).toBeTruthy();
     });
   });
 });

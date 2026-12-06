@@ -16,13 +16,15 @@ describe("Migrations e RPCs SQL do Supabase — invariantes", () => {
   const seedSql = readSql("supabase/seed.sql");
   const fullSetupSql = readSql("supabase/full_setup.sql");
 
-  it("cria as 13 tabelas orientadas a Eixos de Conhecimento sem entidades escolares nem colunas PII", () => {
+  it("cria as 15 tabelas orientadas a Eixos de Conhecimento sem entidades escolares nem colunas PII", () => {
     const tableMatches = [...schemaSql.matchAll(/CREATE TABLE IF NOT EXISTS public\.([a-z_]+)/g)];
     const tableNames = tableMatches.map((m) => m[1]);
 
-    expect(tableNames).toHaveLength(13);
+    expect(tableNames).toHaveLength(15);
     expect(tableNames).toContain("knowledge_axes");
     expect(tableNames).toContain("axis_enrollments");
+    expect(tableNames).toContain("review_sessions");
+    expect(tableNames).toContain("review_answers");
     expect(tableNames).not.toContain("courses");
     expect(tableNames).not.toContain("class_groups");
     expect(tableNames).not.toContain("curricular_units");
@@ -45,7 +47,7 @@ describe("Migrations e RPCs SQL do Supabase — invariantes", () => {
     }
   });
 
-  it("ativa ENABLE ROW LEVEL SECURITY em todas as 13 tabelas e revoga acesso direto de anon/authenticated", () => {
+  it("ativa ENABLE ROW LEVEL SECURITY em todas as 15 tabelas e revoga acesso direto de anon/authenticated", () => {
     const tableMatches = [...schemaSql.matchAll(/CREATE TABLE IF NOT EXISTS public\.([a-z_]+)/g)];
     const tableNames = tableMatches.map((m) => m[1]);
 
@@ -74,7 +76,7 @@ describe("Migrations e RPCs SQL do Supabase — invariantes", () => {
     }
   });
 
-  it("garante que student_start_attempt nunca referencia is_correct", () => {
+  it("garante que student_start_attempt nunca referencia is_correct e student_start_review_session não expõe gabarito", () => {
     const startIdx = domainRpcsSql.indexOf(
       "CREATE OR REPLACE FUNCTION public.student_start_attempt",
     );
@@ -85,6 +87,18 @@ describe("Migrations e RPCs SQL do Supabase — invariantes", () => {
 
     const startAttemptBody = domainRpcsSql.slice(startIdx, endIdx);
     expect(startAttemptBody).not.toMatch(/\bis_correct\b/i);
+
+    const reviewStartIdx = domainRpcsSql.indexOf(
+      "CREATE OR REPLACE FUNCTION public.student_start_review_session",
+    );
+    expect(reviewStartIdx).toBeGreaterThan(-1);
+    const reviewEndIdx = domainRpcsSql.indexOf("$fn$;", reviewStartIdx);
+    const reviewBody = domainRpcsSql.slice(reviewStartIdx, reviewEndIdx);
+    const payloadIdx = reviewBody.indexOf("INTO v_questions_payload");
+    expect(payloadIdx).toBeGreaterThan(-1);
+    const reviewReturnSection = reviewBody.slice(payloadIdx - 500);
+    expect(reviewReturnSection).not.toMatch(/\bisCorrect\b/);
+    expect(reviewReturnSection).not.toMatch(/\bcorrectOptionId\b/);
   });
 
   it("contém todas as RPCs obrigatórias de autenticação, eixos, estudante e administrador (sem auto-cadastro público)", () => {
@@ -107,6 +121,11 @@ describe("Migrations e RPCs SQL do Supabase — invariantes", () => {
       "student_submit_attempt",
       "student_get_attempt_result",
       "student_get_diagnostics",
+      "student_toggle_ranking_opt_in",
+      "student_get_axis_ranking",
+      "student_start_review_session",
+      "student_answer_review_question",
+      "student_complete_review_session",
       "admin_get_dashboard",
       "admin_list_axes",
       "admin_upsert_axis",
