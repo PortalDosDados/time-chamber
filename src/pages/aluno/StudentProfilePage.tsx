@@ -57,6 +57,7 @@ export function StudentProfilePage() {
   };
 
   const handleLogout = async () => {
+    if (!window.confirm("Deseja realmente sair da sua conta?")) return;
     await logout();
     navigate("/login", { replace: true });
   };

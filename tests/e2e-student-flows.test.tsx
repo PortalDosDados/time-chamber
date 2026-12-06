@@ -445,6 +445,13 @@ describe("Fluxos E2E do Estudante", () => {
       expect(screen.getByText(/PIN atualizado!/i)).toBeTruthy();
     });
 
+    const confirmSpy = vi.spyOn(window, "confirm");
+    confirmSpy.mockReturnValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: /Sair da conta/i }));
+    expect(mockRpcCall).not.toHaveBeenCalledWith("auth_logout");
+    expect(window.localStorage.getItem("sala_do_templo_session_token")).toBe("student-token");
+
+    confirmSpy.mockReturnValueOnce(true);
     fireEvent.click(screen.getByRole("button", { name: /Sair da conta/i }));
 
     await waitFor(() => {

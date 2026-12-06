@@ -60,6 +60,7 @@ export function AdminLayout() {
   const [pinSaving, setPinSaving] = useState(false);
 
   const handleLogout = async () => {
+    if (!window.confirm("Deseja realmente sair da sua conta?")) return;
     await logout();
     navigate("/login", { replace: true });
   };
