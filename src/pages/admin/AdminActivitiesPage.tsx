@@ -1,16 +1,20 @@
-import { ClipboardCheck, Pencil, Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { ClipboardCheck, Pencil, Plus, Shuffle, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Banner } from "@/components/Banner";
 import { EmptyState, LoadingState } from "@/components/LoadingState";
 import { useToast } from "@/contexts/ToastContext";
+import { shuffleArray } from "@/lib/shuffle";
 import { rpcCall } from "@/lib/supabase";
 import type {
   ActivityMode,
   AdminActivityDto,
+  AdminAxisDetailResponse,
   AdminQuestionDto,
   FeedbackPolicy,
   GradePolicy,
   KnowledgeAxisSummary,
+  QuestionType,
+  TopicDto,
 } from "@/types/domain";
 
 function toLocalDatetimeInput(iso: string | null): string {
@@ -28,6 +32,11 @@ export function AdminActivitiesPage() {
   const [selectedAxisId, setSelectedAxisId] = useState("");
   const [activities, setActivities] = useState<AdminActivityDto[]>([]);
   const [questions, setQuestions] = useState<AdminQuestionDto[]>([]);
+  const [topics, setTopics] = useState<TopicDto[]>([]);
+  const [qSearch, setQSearch] = useState("");
+  const [qTopicFilter, setQTopicFilter] = useState("");
+  const [qTypeFilter, setQTypeFilter] = useState<"ALL" | QuestionType>("ALL");
+  const [drawCount, setDrawCount] = useState("5");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,18 +69,63 @@ export function AdminActivitiesPage() {
     setLoading(true);
     setError(null);
     try {
-      const [acts, qs] = await Promise.all([
+      const [acts, qs, detail] = await Promise.all([
         rpcCall<AdminActivityDto[]>("admin_list_activities", { p_axis_id: axisId }),
         rpcCall<AdminQuestionDto[]>("admin_list_questions", { p_axis_id: axisId }),
+        rpcCall<AdminAxisDetailResponse>("admin_get_axis_detail", { p_axis_id: axisId }).catch(
+          () => null,
+        ),
       ]);
       setActivities(acts);
       setQuestions(qs);
+      setTopics(detail?.topics ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao carregar atividades.");
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const topicMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const topic of topics) {
+      map.set(topic.id, topic.code ? `${topic.code} — ${topic.name}` : topic.name);
+    }
+    return map;
+  }, [topics]);
+
+  const filteredQuestions = useMemo(() => {
+    const query = qSearch.trim().toLowerCase();
+    return questions.filter((q) => {
+      if (qTypeFilter !== "ALL" && q.type !== qTypeFilter) return false;
+      if (qTopicFilter === "__NONE__" && q.topicIds.length > 0) return false;
+      if (qTopicFilter && qTopicFilter !== "__NONE__" && !q.topicIds.includes(qTopicFilter)) {
+        return false;
+      }
+      if (query && !q.promptMarkdown.toLowerCase().includes(query)) return false;
+      return true;
+    });
+  }, [questions, qSearch, qTopicFilter, qTypeFilter]);
+
+  const handleDrawQuestions = () => {
+    const count = Math.max(1, Number.parseInt(drawCount, 10) || 5);
+    const available = filteredQuestions.filter((q) => !selectedQuestionIds.includes(q.id));
+    if (available.length === 0) {
+      showToast({
+        type: "info",
+        message: "Todas as questões deste filtro já estão selecionadas.",
+      });
+      return;
+    }
+    const picked = shuffleArray(available)
+      .slice(0, count)
+      .map((q) => q.id);
+    setSelectedQuestionIds((prev) => [...prev, ...picked]);
+    showToast({
+      type: "success",
+      message: `${picked.length} questão(ões) sorteada(s) e adicionada(s).`,
+    });
+  };
 
   useEffect(() => {
     if (selectedAxisId) {
@@ -330,40 +384,140 @@ export function AdminActivitiesPage() {
             </label>
           </div>
 
-          <div>
-            <p className="text-xs font-medium text-slate-600">
-              Questões da atividade ({selectedQuestionIds.length} selecionada(s))
-            </p>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium text-slate-600">
+                Questões da atividade ({selectedQuestionIds.length} selecionada(s))
+              </p>
+              {questions.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    aria-label="Quantidade para sorteio"
+                    value={drawCount}
+                    onChange={(e) => setDrawCount(e.target.value)}
+                    className="w-16 rounded-lg border border-slate-300 px-2 py-1 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleDrawQuestions}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-200"
+                  >
+                    <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
+                    Sortear questões
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedQuestionIds((prev) =>
+                        Array.from(new Set([...prev, ...filteredQuestions.map((q) => q.id)])),
+                      )
+                    }
+                    className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Selecionar filtradas ({filteredQuestions.length})
+                  </button>
+                  {selectedQuestionIds.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedQuestionIds([])}
+                      className="rounded-lg px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                    >
+                      Limpar seleção
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
             {questions.length === 0 ? (
               <p className="mt-1 text-xs text-amber-700">
                 Cadastre questões neste eixo antes de vincular à atividade.
               </p>
             ) : (
-              <div className="mt-2 max-h-56 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 p-3">
-                {questions.map((q) => {
-                  const checked = selectedQuestionIds.includes(q.id);
-                  return (
-                    <label
-                      key={q.id}
-                      className="flex cursor-pointer items-start gap-2 rounded-lg p-1.5 text-sm hover:bg-slate-50"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedQuestionIds((prev) => [...prev, q.id]);
-                          } else {
-                            setSelectedQuestionIds((prev) => prev.filter((id) => id !== q.id));
-                          }
-                        }}
-                        className="mt-1"
-                      />
-                      <span className="line-clamp-2 text-slate-800">{q.promptMarkdown}</span>
-                    </label>
-                  );
-                })}
-              </div>
+              <>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={qSearch}
+                    onChange={(e) => setQSearch(e.target.value)}
+                    placeholder="Filtrar questões por enunciado..."
+                    className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+                  />
+                  <select
+                    aria-label="Filtrar seletor por tópico"
+                    value={qTopicFilter}
+                    onChange={(e) => setQTopicFilter(e.target.value)}
+                    className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                  >
+                    <option value="">Todos os tópicos</option>
+                    <option value="__NONE__">Sem tópico vinculado</option>
+                    {topics.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.code ? `${t.code} — ` : ""}
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Filtrar seletor por tipo"
+                    value={qTypeFilter}
+                    onChange={(e) => setQTypeFilter(e.target.value as "ALL" | QuestionType)}
+                    className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                  >
+                    <option value="ALL">Todos os tipos</option>
+                    <option value="MULTIPLE_CHOICE">Múltipla Escolha</option>
+                    <option value="TRUE_FALSE">Verdadeiro/Falso</option>
+                  </select>
+                </div>
+
+                <div className="max-h-60 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 p-3">
+                  {filteredQuestions.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      Nenhuma questão encontrada para o filtro atual.
+                    </p>
+                  ) : (
+                    filteredQuestions.map((q) => {
+                      const checked = selectedQuestionIds.includes(q.id);
+                      return (
+                        <label
+                          key={q.id}
+                          className="flex cursor-pointer items-start gap-2 rounded-lg p-1.5 text-sm hover:bg-slate-50"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedQuestionIds((prev) => [...prev, q.id]);
+                              } else {
+                                setSelectedQuestionIds((prev) => prev.filter((id) => id !== q.id));
+                              }
+                            }}
+                            className="mt-1"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <span className="line-clamp-2 text-slate-800">{q.promptMarkdown}</span>
+                            {q.topicIds.length > 0 ? (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {q.topicIds.map((topicId) => (
+                                  <span
+                                    key={topicId}
+                                    className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800"
+                                  >
+                                    {topicMap.get(topicId) ?? "Tópico"}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </>
             )}
           </div>
 

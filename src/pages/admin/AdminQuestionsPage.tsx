@@ -1,5 +1,13 @@
-import { FileUp, HelpCircle, Image as ImageIcon, Pencil, Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  FileUp,
+  HelpCircle,
+  Image as ImageIcon,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { Banner } from "@/components/Banner";
 import { EmptyState, LoadingState } from "@/components/LoadingState";
 import { MarkdownContent } from "@/components/MarkdownContent";
@@ -48,6 +56,10 @@ export function AdminQuestionsPage() {
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchText, setBatchText] = useState("");
   const [batchFormat, setBatchFormat] = useState<"json" | "csv">("json");
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterTopicId, setFilterTopicId] = useState("");
+  const [filterType, setFilterType] = useState<"ALL" | QuestionType>("ALL");
 
   useEffect(() => {
     rpcCall<KnowledgeAxisSummary[]>("admin_list_axes")
@@ -174,6 +186,43 @@ export function AdminQuestionsPage() {
       setSaving(false);
     }
   };
+
+  const topicMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const topic of axisDetail?.topics ?? []) {
+      map.set(topic.id, topic.code ? `${topic.code} — ${topic.name}` : topic.name);
+    }
+    return map;
+  }, [axisDetail]);
+
+  const filteredQuestions = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return questions.filter((q) => {
+      if (filterType !== "ALL" && q.type !== filterType) {
+        return false;
+      }
+      if (filterTopicId === "__NONE__") {
+        if (q.topicIds.length > 0) return false;
+      } else if (filterTopicId) {
+        if (!q.topicIds.includes(filterTopicId)) return false;
+      }
+      if (query) {
+        const haystacks = [
+          q.promptMarkdown,
+          q.explanationMarkdown ?? "",
+          ...q.options.map((o) => o.text),
+        ];
+        if (!haystacks.some((h) => h.toLowerCase().includes(query))) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [questions, filterType, filterTopicId, searchQuery]);
+
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() || filterTopicId || filterType !== "ALL",
+  );
 
   const handleEditQuestion = (q: AdminQuestionDto) => {
     setEditingId(q.id);
@@ -535,62 +584,143 @@ export function AdminQuestionsPage() {
           description="Cadastre sua primeira questão acima ou importe um lote JSON/CSV."
         />
       ) : (
-        <div className="space-y-3">
-          {questions.map((q) => (
-            <article
-              key={q.id}
-              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <span className="inline-block rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                    {q.type === "TRUE_FALSE" ? "Verdadeiro/Falso" : "Múltipla Escolha"}
-                  </span>
-                  <div className="mt-2">
-                    <MarkdownContent content={q.promptMarkdown} />
-                  </div>
-                  {q.imageUrl ? (
-                    <img
-                      src={q.imageUrl}
-                      alt="Ilustração da questão"
-                      className="mt-2 max-h-56 rounded-xl border border-slate-200 object-contain"
-                    />
-                  ) : null}
-                  <ul className="mt-3 space-y-1 text-sm">
-                    {q.options.map((o) => (
-                      <li
-                        key={o.id}
-                        className={`rounded-lg px-2.5 py-1 ${
-                          o.isCorrect
-                            ? "bg-emerald-50 font-semibold text-emerald-800"
-                            : "text-slate-600"
-                        }`}
-                      >
-                        {o.isCorrect ? "✓ " : "• "}
-                        {o.text}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <div className="flex gap-1">
-                  <button
-                    type="button"
-                    onClick={() => handleEditQuestion(q)}
-                    className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
-                  >
-                    <Pencil className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteQuestion(q.id)}
-                    className="rounded-lg p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                </div>
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="grid gap-3 sm:grid-cols-4">
+              <div className="relative sm:col-span-2">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar por enunciado, alternativa ou explicação..."
+                  className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-9 text-sm"
+                />
               </div>
-            </article>
-          ))}
+              <select
+                aria-label="Filtrar questões por tópico"
+                value={filterTopicId}
+                onChange={(e) => setFilterTopicId(e.target.value)}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="">Todos os tópicos</option>
+                <option value="__NONE__">Sem tópico vinculado</option>
+                {(axisDetail?.topics ?? []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.code ? `${t.code} — ` : ""}
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Filtrar questões por tipo"
+                value={filterType}
+                onChange={(e) => setFilterType(e.target.value as "ALL" | QuestionType)}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="ALL">Todos os tipos</option>
+                <option value="MULTIPLE_CHOICE">Múltipla Escolha</option>
+                <option value="TRUE_FALSE">Verdadeiro/Falso</option>
+              </select>
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+              <span>
+                Exibindo {filteredQuestions.length} de {questions.length} questão(ões)
+              </span>
+              {hasActiveFilters ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setFilterTopicId("");
+                    setFilterType("ALL");
+                  }}
+                  className="font-semibold text-amber-700 hover:underline"
+                >
+                  Limpar filtros
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {filteredQuestions.length === 0 ? (
+            <EmptyState
+              icon={HelpCircle}
+              title="Nenhuma questão corresponde aos filtros"
+              description="Ajuste a busca, tópico ou tipo selecionado para visualizar questões."
+            />
+          ) : (
+            <div className="space-y-3">
+              {filteredQuestions.map((q) => (
+                <article
+                  key={q.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-block rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                          {q.type === "TRUE_FALSE" ? "Verdadeiro/Falso" : "Múltipla Escolha"}
+                        </span>
+                        {q.topicIds.map((topicId) => (
+                          <span
+                            key={topicId}
+                            className="inline-block rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800"
+                          >
+                            {topicMap.get(topicId) ?? "Tópico"}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="mt-2">
+                        <MarkdownContent content={q.promptMarkdown} />
+                      </div>
+                      {q.imageUrl ? (
+                        <img
+                          src={q.imageUrl}
+                          alt="Ilustração da questão"
+                          className="mt-2 max-h-56 rounded-xl border border-slate-200 object-contain"
+                        />
+                      ) : null}
+                      <ul className="mt-3 space-y-1 text-sm">
+                        {q.options.map((o) => (
+                          <li
+                            key={o.id}
+                            className={`rounded-lg px-2.5 py-1 ${
+                              o.isCorrect
+                                ? "bg-emerald-50 font-semibold text-emerald-800"
+                                : "text-slate-600"
+                            }`}
+                          >
+                            {o.isCorrect ? "✓ " : "• "}
+                            {o.text}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleEditQuestion(q)}
+                        className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                      >
+                        <Pencil className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteQuestion(q.id)}
+                        className="rounded-lg p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

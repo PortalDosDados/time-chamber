@@ -134,6 +134,7 @@ describe("Migrations e RPCs SQL do Supabase — invariantes", () => {
       "admin_upsert_topic",
       "admin_delete_topic",
       "admin_create_student",
+      "admin_create_students_batch",
       "admin_list_students",
       "admin_toggle_student_active",
       "admin_delete_student",

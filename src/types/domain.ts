@@ -193,6 +193,18 @@ export interface StudentPinResetResult {
   tempPin: string;
 }
 
+export interface AdminBatchStudentError {
+  index: number;
+  displayName: string;
+  username: string;
+  message: string;
+}
+
+export interface AdminCreateStudentsBatchResponse {
+  created: StudentPinResetResult[];
+  errors: AdminBatchStudentError[];
+}
+
 export interface AdminQuestionOptionDto {
   id: string;
   text: string;

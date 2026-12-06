@@ -2212,6 +2212,135 @@ BEGIN
 END;
 $fn$;
 
+CREATE OR REPLACE FUNCTION public.admin_create_students_batch(
+  p_token TEXT,
+  p_students JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $fn$
+DECLARE
+  v_item JSONB;
+  v_idx INT := 0;
+  v_display_name TEXT;
+  v_base_username TEXT;
+  v_final_username TEXT;
+  v_pin TEXT;
+  v_auto_username BOOLEAN;
+  v_suffix INT;
+  v_found_free BOOLEAN;
+  v_user public.users%ROWTYPE;
+  v_created JSONB := '[]'::JSONB;
+  v_errors JSONB := '[]'::JSONB;
+BEGIN
+  PERFORM public.private_require_admin(p_token);
+
+  IF p_students IS NULL OR jsonb_typeof(p_students) <> 'array' THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: Envie um array válido de estudantes.';
+  END IF;
+
+  IF jsonb_array_length(p_students) = 0 OR jsonb_array_length(p_students) > 200 THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: O lote deve conter entre 1 e 200 estudantes por envio.';
+  END IF;
+
+  FOR v_item IN SELECT value FROM jsonb_array_elements(p_students) LOOP
+    v_idx := v_idx + 1;
+    v_display_name := trim(COALESCE(v_item ->> 'displayName', ''));
+    v_base_username := lower(trim(COALESCE(v_item ->> 'username', '')));
+    v_pin := COALESCE(NULLIF(trim(COALESCE(v_item ->> 'pin', '')), ''), public.private_generate_pin(6));
+    v_auto_username := COALESCE((v_item ->> 'autoUsername')::BOOLEAN, FALSE);
+
+    IF length(v_display_name) < 2 THEN
+      v_errors := v_errors || jsonb_build_object(
+        'index', v_idx,
+        'displayName', v_display_name,
+        'username', v_base_username,
+        'message', 'Nome deve ter pelo menos 2 caracteres.'
+      );
+      CONTINUE;
+    END IF;
+
+    IF length(v_pin) < 4 THEN
+      v_errors := v_errors || jsonb_build_object(
+        'index', v_idx,
+        'displayName', v_display_name,
+        'username', v_base_username,
+        'message', 'PIN deve ter pelo menos 4 caracteres.'
+      );
+      CONTINUE;
+    END IF;
+
+    IF v_base_username !~ '^[a-z0-9][a-z0-9._-]{2,31}$' THEN
+      v_errors := v_errors || jsonb_build_object(
+        'index', v_idx,
+        'displayName', v_display_name,
+        'username', v_base_username,
+        'message', 'Nome de usuário inválido (use 3 a 32 caracteres: a-z, 0-9, ., _ ou -).'
+      );
+      CONTINUE;
+    END IF;
+
+    v_final_username := v_base_username;
+    IF EXISTS (SELECT 1 FROM public.users u WHERE lower(u.username) = v_final_username) THEN
+      IF NOT v_auto_username THEN
+        v_errors := v_errors || jsonb_build_object(
+          'index', v_idx,
+          'displayName', v_display_name,
+          'username', v_base_username,
+          'message', 'Nome de usuário já está em uso.'
+        );
+        CONTINUE;
+      END IF;
+
+      v_found_free := FALSE;
+      FOR v_suffix IN 2..999 LOOP
+        v_final_username := left(v_base_username, 32 - length(v_suffix::TEXT)) || v_suffix::TEXT;
+        IF v_final_username ~ '^[a-z0-9][a-z0-9._-]{2,31}$'
+          AND NOT EXISTS (SELECT 1 FROM public.users u WHERE lower(u.username) = v_final_username)
+        THEN
+          v_found_free := TRUE;
+          EXIT;
+        END IF;
+      END LOOP;
+
+      IF NOT v_found_free THEN
+        v_errors := v_errors || jsonb_build_object(
+          'index', v_idx,
+          'displayName', v_display_name,
+          'username', v_base_username,
+          'message', 'Não foi possível gerar usuário único automaticamente.'
+        );
+        CONTINUE;
+      END IF;
+    END IF;
+
+    INSERT INTO public.users (username, display_name, password_hash, role, active)
+    VALUES (
+      v_final_username,
+      v_display_name,
+      extensions.crypt(v_pin, extensions.gen_salt('bf', 10)),
+      'STUDENT',
+      TRUE
+    )
+    RETURNING * INTO v_user;
+
+    v_created := v_created || jsonb_build_object(
+      'id', v_user.id,
+      'username', v_user.username,
+      'displayName', v_user.display_name,
+      'tempPin', v_pin
+    );
+  END LOOP;
+
+  RETURN jsonb_build_object(
+    'created', v_created,
+    'errors', v_errors
+  );
+END;
+$fn$;
+
 CREATE OR REPLACE FUNCTION public.admin_list_students(p_token TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -2889,6 +3018,7 @@ GRANT EXECUTE ON FUNCTION public.admin_get_axis_detail(TEXT, UUID) TO anon, auth
 GRANT EXECUTE ON FUNCTION public.admin_upsert_topic(TEXT, UUID, UUID, UUID, TEXT, TEXT, INT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_topic(TEXT, UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_create_student(TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_create_students_batch(TEXT, JSONB) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_list_students(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_toggle_student_active(TEXT, UUID, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_student(TEXT, UUID) TO anon, authenticated;

@@ -329,6 +329,136 @@ describe("Fluxos E2E do Administrador", () => {
     });
   });
 
+  it("cadastra estudantes em lote, exibe tabela de credenciais, filtra questões e sorteia na atividade", async () => {
+    window.localStorage.setItem("sala_do_templo_session_token", "admin-token");
+
+    const axes = [
+      {
+        id: "ax-1",
+        code: "LOG-01",
+        name: "Lógica de Programação",
+        description: null,
+        passingGrade: 7,
+        published: true,
+      },
+    ];
+    const topics = [
+      {
+        id: "t-1",
+        axisId: "ax-1",
+        parentTopicId: null,
+        code: "1",
+        name: "Algoritmos",
+        orderIndex: 1,
+      },
+      {
+        id: "t-2",
+        axisId: "ax-1",
+        parentTopicId: null,
+        code: "2",
+        name: "Estruturas",
+        orderIndex: 2,
+      },
+    ];
+    const questions = [
+      {
+        id: "q-1",
+        axisId: "ax-1",
+        type: "MULTIPLE_CHOICE" as const,
+        promptMarkdown: "Questão de Algoritmos sobre laços?",
+        imageUrl: null,
+        explanationMarkdown: null,
+        createdAt: "2026-04-01T10:00:00Z",
+        topicIds: ["t-1"],
+        options: [
+          { id: "o-1", text: "A", isCorrect: true, orderIndex: 1 },
+          { id: "o-2", text: "B", isCorrect: false, orderIndex: 2 },
+        ],
+      },
+      {
+        id: "q-2",
+        axisId: "ax-1",
+        type: "TRUE_FALSE" as const,
+        promptMarkdown: "Questão de Estruturas sobre pilhas?",
+        imageUrl: null,
+        explanationMarkdown: null,
+        createdAt: "2026-04-01T10:00:00Z",
+        topicIds: ["t-2"],
+        options: [
+          { id: "o-3", text: "Verdadeiro", isCorrect: true, orderIndex: 1 },
+          { id: "o-4", text: "Falso", isCorrect: false, orderIndex: 2 },
+        ],
+      },
+    ];
+
+    mockRpcCall.mockImplementation(async (fnName: string) => {
+      if (fnName === "auth_me") return { user: ADMIN_USER };
+      if (fnName === "admin_list_students") return [];
+      if (fnName === "admin_create_students_batch") {
+        return {
+          created: [
+            { id: "stu-b1", username: "carlos.edu", displayName: "Carlos Edu", tempPin: "551122" },
+            { id: "stu-b2", username: "julia.m", displayName: "Julia M", tempPin: "778899" },
+          ],
+          errors: [],
+        };
+      }
+      if (fnName === "admin_list_axes") return axes;
+      if (fnName === "admin_get_axis_detail") return { axis: axes[0], topics, students: [] };
+      if (fnName === "admin_list_questions") return questions;
+      if (fnName === "admin_list_activities") return [];
+      throw new Error(`RPC inesperada: ${fnName}`);
+    });
+
+    renderAdminApp(["/admin/alunos"]);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Cadastrar em lote/i })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Cadastrar em lote/i }));
+    fireEvent.change(screen.getByPlaceholderText(/Bruno Lima/i), {
+      target: { value: "Carlos Edu\nJulia M;julia.m" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Gerar contas em lote/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Credenciais geradas em lote \(2\)/i)).toBeTruthy();
+      expect(screen.getByText("@carlos.edu")).toBeTruthy();
+      expect(screen.getByText("551122")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("link", { name: /Banco de Questões/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Exibindo 2 de 2 questão\(ões\)/i)).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Filtrar questões por tópico/i), {
+      target: { value: "t-2" },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Exibindo 1 de 2 questão\(ões\)/i)).toBeTruthy();
+      expect(screen.getByText(/Questão de Estruturas sobre pilhas\?/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("link", { name: /^Atividades$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Sortear questões/i })).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Quantidade para sorteio/i), {
+      target: { value: "1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Sortear questões/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Questões da atividade \(1 selecionada\(s\)\)/i)).toBeTruthy();
+    });
+  });
+
   it("cadastra questões, cria atividade e exporta boletim por Eixo de Conhecimento", async () => {
     window.localStorage.setItem("sala_do_templo_session_token", "admin-token");
 
