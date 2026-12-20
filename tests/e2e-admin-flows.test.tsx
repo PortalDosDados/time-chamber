@@ -405,7 +405,7 @@ describe("Fluxos E2E do Administrador", () => {
       }
       if (fnName === "admin_list_axes") return axes;
       if (fnName === "admin_get_axis_detail") return { axis: axes[0], topics, students: [] };
-      if (fnName === "admin_list_questions") return questions;
+      if (fnName === "admin_list_questions") return [...questions];
       if (fnName === "admin_list_activities") return [];
       throw new Error(`RPC inesperada: ${fnName}`);
     });
@@ -504,9 +504,9 @@ describe("Fluxos E2E do Administrador", () => {
       if (fnName === "auth_me") return { user: ADMIN_USER };
       if (fnName === "admin_list_axes") return axes;
       if (fnName === "admin_get_axis_detail") return { axis: axes[0], topics, students: [] };
-      if (fnName === "admin_list_questions") return questions;
+      if (fnName === "admin_list_questions") return [...questions];
       if (fnName === "admin_import_questions_batch") return { importedCount: 1 };
-      if (fnName === "admin_list_activities") return activities;
+      if (fnName === "admin_list_activities") return [...activities];
       if (fnName === "admin_upsert_activity") {
         const payload = (params?.p_payload ?? {}) as Record<string, unknown>;
         activities = [
@@ -593,5 +593,215 @@ describe("Fluxos E2E do Administrador", () => {
     fireEvent.click(screen.getByRole("button", { name: /Exportar Excel/i }));
     expect(mockWriteXlsxFile).toHaveBeenCalledTimes(1);
     expect(mockToFile).toHaveBeenCalledWith("boletim-sala-do-templo.xlsx");
+  });
+
+  it("permite duplicar e exportar questões e filtrar, alternar publicação e duplicar atividades", async () => {
+    window.localStorage.setItem("sala_do_templo_session_token", "admin-token");
+    const createObjectUrlMock = vi.fn().mockReturnValue("blob:mock-download");
+    const revokeObjectUrlMock = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      value: createObjectUrlMock,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: revokeObjectUrlMock,
+      configurable: true,
+      writable: true,
+    });
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+
+    const axes = [
+      {
+        id: "ax-1",
+        code: "LOG-01",
+        name: "Lógica de Programação",
+        description: null,
+        passingGrade: 7,
+        topicCount: 1,
+        questionCount: 1,
+        activityCount: 2,
+        enrolledCount: 2,
+      },
+    ];
+    const topics = [
+      {
+        id: "t-1",
+        axisId: "ax-1",
+        parentTopicId: null,
+        code: "1.1",
+        name: "Algoritmos",
+        orderIndex: 1,
+      },
+    ];
+    const questions: Array<{
+      id: string;
+      axisId: string;
+      type: "MULTIPLE_CHOICE" | "TRUE_FALSE";
+      promptMarkdown: string;
+      imageUrl: string | null;
+      explanationMarkdown: string;
+      topicIds: string[];
+      options: Array<{ id: string; text: string; isCorrect: boolean; orderIndex: number }>;
+    }> = [
+      {
+        id: "q-1",
+        axisId: "ax-1",
+        type: "TRUE_FALSE",
+        promptMarkdown: "Um algoritmo precisa ser finito.",
+        imageUrl: null,
+        explanationMarkdown: "Finitude é essencial.",
+        topicIds: ["t-1"],
+        options: [
+          { id: "o-1", text: "Verdadeiro", isCorrect: true, orderIndex: 1 },
+          { id: "o-2", text: "Falso", isCorrect: false, orderIndex: 2 },
+        ],
+      },
+    ];
+    const activities = [
+      {
+        id: "act-1",
+        axisId: "ax-1",
+        title: "Treino de Variáveis",
+        description: "Revisão básica",
+        mode: "PRACTICE" as const,
+        maxAttempts: null,
+        startsAt: null,
+        endsAt: null,
+        gradePolicy: "HIGHEST" as const,
+        feedbackPolicy: "IMMEDIATE" as const,
+        shuffleQuestions: true,
+        shuffleOptions: true,
+        published: true,
+        questionIds: ["q-1"],
+        attemptCount: 3,
+      },
+      {
+        id: "act-2",
+        axisId: "ax-1",
+        title: "Prova Final de Lógica",
+        description: "Avaliação do módulo",
+        mode: "GRADED" as const,
+        maxAttempts: 1,
+        startsAt: null,
+        endsAt: null,
+        gradePolicy: "HIGHEST" as const,
+        feedbackPolicy: "AFTER_SUBMIT" as const,
+        shuffleQuestions: true,
+        shuffleOptions: true,
+        published: false,
+        questionIds: ["q-1"],
+        attemptCount: 0,
+      },
+    ];
+
+    mockRpcCall.mockImplementation(async (fnName: string, params?: Record<string, unknown>) => {
+      if (fnName === "auth_me") return { user: ADMIN_USER };
+      if (fnName === "admin_list_axes") return axes;
+      if (fnName === "admin_get_axis_detail") return { axis: axes[0], topics };
+      if (fnName === "admin_list_questions") return [...questions];
+      if (fnName === "admin_upsert_question") {
+        const p = params?.p_payload as {
+          type: "MULTIPLE_CHOICE" | "TRUE_FALSE";
+          promptMarkdown: string;
+          explanationMarkdown: string | null;
+          topicIds: string[];
+          options: { text: string; isCorrect: boolean; orderIndex: number }[];
+        };
+        questions.push({
+          id: `q-${questions.length + 1}`,
+          axisId: "ax-1",
+          type: p.type,
+          promptMarkdown: p.promptMarkdown,
+          imageUrl: null,
+          explanationMarkdown: p.explanationMarkdown ?? "",
+          topicIds: p.topicIds,
+          options: p.options.map((opt, idx) => ({
+            id: `o-new-${idx}`,
+            text: opt.text,
+            isCorrect: opt.isCorrect,
+            orderIndex: opt.orderIndex,
+          })),
+        });
+        return { id: `q-${questions.length}` };
+      }
+      if (fnName === "admin_list_activities") return [...activities];
+      if (fnName === "admin_upsert_activity") {
+        const p = params?.p_payload as (typeof activities)[number] & { id: string | null };
+        if (p.id) {
+          const idx = activities.findIndex((a) => a.id === p.id);
+          if (idx >= 0) {
+            activities[idx] = { ...activities[idx]!, ...p, id: p.id };
+          }
+          return { id: p.id };
+        }
+        const newId = `act-${activities.length + 1}`;
+        activities.push({ ...p, id: newId, attemptCount: 0 });
+        return { id: newId };
+      }
+      throw new Error(`RPC inesperada: ${fnName}`);
+    });
+
+    renderAdminApp(["/admin/questoes"]);
+
+    await waitFor(() => {
+      expect(screen.getByText("Um algoritmo precisa ser finito.")).toBeTruthy();
+    });
+
+    // Duplica questão existente
+    fireEvent.click(screen.getByRole("button", { name: "Duplicar questão" }));
+    expect(
+      (screen.getByPlaceholderText("Digite o enunciado em Markdown...") as HTMLTextAreaElement)
+        .value,
+    ).toBe("Um algoritmo precisa ser finito. (cópia)");
+
+    fireEvent.click(screen.getByRole("button", { name: /Salvar questão/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Um algoritmo precisa ser finito. (cópia)")).toBeTruthy();
+    });
+
+    // Exporta JSON e CSV
+    fireEvent.click(screen.getByRole("button", { name: "Exportar JSON" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    expect(createObjectUrlMock).toHaveBeenCalledTimes(2);
+    expect(anchorClickSpy).toHaveBeenCalledTimes(2);
+    expect(revokeObjectUrlMock).toHaveBeenCalledTimes(2);
+
+    // Navega para Atividades
+    fireEvent.click(screen.getByRole("link", { name: "Atividades" }));
+    await waitFor(() => {
+      expect(screen.getByText("Treino de Variáveis")).toBeTruthy();
+      expect(screen.getByText("Prova Final de Lógica")).toBeTruthy();
+    });
+
+    // Filtra por status (Rascunhos)
+    fireEvent.change(screen.getByLabelText("Filtrar atividades por status"), {
+      target: { value: "DRAFT" },
+    });
+    expect(screen.queryByText("Treino de Variáveis")).toBeNull();
+    expect(screen.getByText("Prova Final de Lógica")).toBeTruthy();
+
+    // Limpa filtros
+    fireEvent.click(screen.getByRole("button", { name: "Limpar filtros" }));
+    expect(screen.getByText("Treino de Variáveis")).toBeTruthy();
+
+    // Toggle publicar rápido na atividade em rascunho
+    fireEvent.click(screen.getByRole("button", { name: "Publicar atividade" }));
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: "Despublicar atividade" })).toHaveLength(2);
+    });
+
+    // Duplica atividade (pré-preenche como rascunho)
+    fireEvent.click(screen.getAllByRole("button", { name: "Duplicar atividade" })[0]!);
+    expect((screen.getByPlaceholderText(/Avaliação 01/i) as HTMLInputElement).value).toBe(
+      "Treino de Variáveis (cópia)",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Criar atividade/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Treino de Variáveis (cópia)")).toBeTruthy();
+    });
   });
 });
