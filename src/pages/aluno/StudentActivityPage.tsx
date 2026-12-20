@@ -12,7 +12,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Banner } from "@/components/Banner";
 import { LoadingState } from "@/components/LoadingState";
@@ -99,6 +99,7 @@ export function StudentActivityPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+  const saveStatusRef = useRef<SaveStatus>("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [failedSave, setFailedSave] = useState<{ questionId: string; optionId: string } | null>(
     null,
@@ -115,6 +116,7 @@ export function StudentActivityPage() {
     setCurrentIdx(0);
     setReviewFlags({});
     setSaveStatus("idle");
+    saveStatusRef.current = "idle";
     setSaveError(null);
     setFailedSave(null);
     setShowConfirmModal(false);
@@ -174,6 +176,7 @@ export function StudentActivityPage() {
       if (!session) return;
 
       setAnswers((prev) => ({ ...prev, [questionId]: optionId }));
+      saveStatusRef.current = "saving";
       setSaveStatus("saving");
       setSaveError(null);
       setFailedSave(null);
@@ -189,9 +192,11 @@ export function StudentActivityPage() {
           const feedback = res.feedback;
           setImmediateFeedback((prev) => ({ ...prev, [questionId]: feedback }));
         }
+        saveStatusRef.current = "saved";
         setSaveStatus("saved");
       } catch (err) {
         const message = err instanceof Error ? err.message : "Erro ao salvar resposta.";
+        saveStatusRef.current = "error";
         setSaveStatus("error");
         setSaveError(message);
         setFailedSave({ questionId, optionId });
@@ -203,10 +208,10 @@ export function StudentActivityPage() {
 
   const handleSelectOption = useCallback(
     (questionId: string, optionId: string) => {
-      if (!session || saveStatus === "saving") return;
+      if (!session || saveStatusRef.current === "saving") return;
       void persistAnswer(questionId, optionId);
     },
-    [persistAnswer, saveStatus, session],
+    [persistAnswer, session],
   );
 
   // Atalhos de teclado: ←/→ navegam, A–E / 1–5 selecionam alternativa, Escape fecha modal.

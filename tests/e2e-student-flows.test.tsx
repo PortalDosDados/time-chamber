@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
@@ -738,12 +738,15 @@ describe("Fluxos E2E do Estudante", () => {
       expect(screen.getByLabelText("Tempo restante até o prazo")).toBeTruthy();
     });
 
+    // Garante que os passive effects (listener de keydown) foram commitados antes do atalho.
+    await act(async () => {
+      await Promise.resolve();
+    });
+
     // Atalho de teclado "b" seleciona a segunda alternativa e força erro na 1ª tentativa de salvar
     fireEvent.keyDown(window, { key: "b" });
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Tentar novamente/i })).toBeTruthy();
-    });
+    expect(await screen.findByRole("button", { name: /Tentar novamente/i })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Tentar novamente/i }));
 
