@@ -352,14 +352,22 @@ describe("Fluxos E2E do Estudante", () => {
       expect(screen.getByText(/Qual tipo armazena valores lógicos\?/i)).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "boolean" }));
+    fireEvent.click(screen.getByRole("button", { name: /boolean/i }));
 
     await waitFor(() => {
       expect(screen.getByText("Resposta correta!")).toBeTruthy();
       expect(screen.getByText(/O tipo boolean armazena verdadeiro ou falso/i)).toBeTruthy();
+      expect(screen.getByText(/Resposta salva automaticamente/i)).toBeTruthy();
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Finalizar tentativa/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect(screen.getByText(/Revisão antes de enviar/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirmar envio/i }));
 
     await waitFor(() => {
       expect(screen.getByText("10,00")).toBeTruthy();
@@ -635,6 +643,159 @@ describe("Fluxos E2E do Estudante", () => {
     await waitFor(() => {
       expect(screen.getByText(/Revisão Guiada Concluída!/i)).toBeTruthy();
       expect(screen.getByText("+28 XP")).toBeTruthy();
+    });
+  });
+
+  it("suporta marcar para revisar com persistência, atalhos de teclado, retry ao salvar, cronômetro e modal de revisão", async () => {
+    window.localStorage.setItem("sala_do_templo_session_token", "student-token");
+    const startedAt = new Date(Date.now() - 125_000).toISOString();
+    const endsAt = new Date(Date.now() + 900_000).toISOString();
+    let failFirstSave = true;
+
+    mockRpcCall.mockImplementation(async (fnName: string, params?: Record<string, unknown>) => {
+      if (fnName === "auth_me") return { user: STUDENT_USER };
+      if (fnName === "student_start_attempt") {
+        return {
+          attempt: {
+            id: "att-ux",
+            activityId: "act-ux",
+            attemptNumber: 1,
+            status: "IN_PROGRESS",
+            startedAt,
+          },
+          activity: {
+            id: "act-ux",
+            axisId: "ax-1",
+            title: "Simulado UX",
+            description: null,
+            mode: "GRADED",
+            feedbackPolicy: "AFTER_SUBMIT",
+            endsAt,
+          },
+          questions: [
+            {
+              id: "q-1",
+              type: "MULTIPLE_CHOICE",
+              promptMarkdown: "Primeira questão do simulado",
+              imageUrl: null,
+              options: [
+                { id: "opt-1a", text: "Opção Um A" },
+                { id: "opt-1b", text: "Opção Um B" },
+              ],
+            },
+            {
+              id: "q-2",
+              type: "MULTIPLE_CHOICE",
+              promptMarkdown: "Segunda questão do simulado",
+              imageUrl: null,
+              options: [
+                { id: "opt-2a", text: "Opção Dois A" },
+                { id: "opt-2b", text: "Opção Dois B" },
+              ],
+            },
+          ],
+          answers: {},
+        };
+      }
+      if (fnName === "student_save_answer") {
+        if (failFirstSave) {
+          failFirstSave = false;
+          throw new Error("Instabilidade de rede");
+        }
+        return {
+          ok: true,
+          questionId: params?.p_question_id,
+          selectedOptionId: params?.p_option_id,
+          feedback: null,
+        };
+      }
+      if (fnName === "student_submit_attempt") {
+        return {
+          attempt: {
+            id: "att-ux",
+            activityId: "act-ux",
+            attemptNumber: 1,
+            status: "SUBMITTED",
+            score: 10,
+            submittedAt: new Date().toISOString(),
+          },
+          correctCount: 2,
+          totalCount: 2,
+          feedbackVisible: true,
+          feedbackPolicy: "AFTER_SUBMIT",
+          endsAt,
+          review: [],
+        };
+      }
+      throw new Error(`RPC inesperada: ${fnName}`);
+    });
+
+    renderStudentApp(["/aluno/atividades/act-ux"]);
+
+    await waitFor(() => {
+      expect(screen.getByText("Primeira questão do simulado")).toBeTruthy();
+      expect(screen.getByLabelText("Tempo decorrido")).toBeTruthy();
+      expect(screen.getByLabelText("Tempo restante até o prazo")).toBeTruthy();
+    });
+
+    // Atalho de teclado "b" seleciona a segunda alternativa e força erro na 1ª tentativa de salvar
+    fireEvent.keyDown(window, { key: "b" });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Tentar novamente/i })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Tentar novamente/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Resposta salva automaticamente/i)).toBeTruthy();
+    });
+
+    // Marcar questão 1 para revisar e confirmar persistência em localStorage
+    fireEvent.click(screen.getByRole("button", { name: /Marcar para revisar/i }));
+    expect(window.localStorage.getItem("sala_do_templo_review_flags:att-ux")).toBe('{"q-1":true}');
+    expect(screen.getByText(/1 marcada\(s\) para revisar/i)).toBeTruthy();
+
+    // Abrir modal de revisão antes de enviar e navegar direto para a questão pendente (Q2)
+    fireEvent.click(screen.getByRole("button", { name: /Finalizar tentativa/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Q2" }));
+    await waitFor(() => {
+      expect(screen.getByText("Segunda questão do simulado")).toBeTruthy();
+    });
+
+    // Voltar com ArrowLeft e avançar com ArrowRight
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    await waitFor(() => {
+      expect(screen.getByText("Primeira questão do simulado")).toBeTruthy();
+    });
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await waitFor(() => {
+      expect(screen.getByText("Segunda questão do simulado")).toBeTruthy();
+    });
+
+    // Responder Q2 via atalho numérico "1" e finalizar pelo modal
+    fireEvent.keyDown(window, { key: "1" });
+    await waitFor(() => {
+      expect(mockRpcCall).toHaveBeenCalledWith("student_save_answer", {
+        p_attempt_id: "att-ux",
+        p_question_id: "q-2",
+        p_option_id: "opt-2a",
+      });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Finalizar tentativa/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Confirmar envio/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("10,00")).toBeTruthy();
+      expect(window.localStorage.getItem("sala_do_templo_review_flags:att-ux")).toBeNull();
     });
   });
 });

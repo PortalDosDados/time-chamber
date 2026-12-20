@@ -1,5 +1,18 @@
-import { ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, Send, XCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Flag,
+  Loader2,
+  RotateCcw,
+  Send,
+  X,
+  XCircle,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Banner } from "@/components/Banner";
 import { LoadingState } from "@/components/LoadingState";
@@ -13,6 +26,64 @@ import type {
   StudentStartAttemptResponse,
 } from "@/types/domain";
 
+type SaveStatus = "idle" | "saving" | "saved" | "error";
+
+const OPTION_LETTERS = ["A", "B", "C", "D", "E"] as const;
+const REVIEW_FLAGS_PREFIX = "sala_do_templo_review_flags:";
+
+function getReviewFlagsKey(attemptId: string): string {
+  return `${REVIEW_FLAGS_PREFIX}${attemptId}`;
+}
+
+function loadReviewFlags(attemptId: string): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(getReviewFlagsKey(attemptId));
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const result: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (value === true) result[key] = true;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function saveReviewFlags(attemptId: string, flags: Record<string, boolean>): void {
+  try {
+    const active = Object.fromEntries(Object.entries(flags).filter(([, v]) => v));
+    if (Object.keys(active).length === 0) {
+      window.localStorage.removeItem(getReviewFlagsKey(attemptId));
+    } else {
+      window.localStorage.setItem(getReviewFlagsKey(attemptId), JSON.stringify(active));
+    }
+  } catch {
+    // Ignora falhas de quota/acesso ao localStorage.
+  }
+}
+
+function clearReviewFlags(attemptId: string): void {
+  try {
+    window.localStorage.removeItem(getReviewFlagsKey(attemptId));
+  } catch {
+    // Ignora falhas de acesso ao localStorage.
+  }
+}
+
+function formatDuration(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (hours > 0) {
+    return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+  }
+  return `${pad(minutes)}:${pad(seconds)}`;
+}
+
 export function StudentActivityPage() {
   const { activityId, attemptId } = useParams<{ activityId?: string; attemptId?: string }>();
   const { showToast } = useToast();
@@ -20,13 +91,20 @@ export function StudentActivityPage() {
   const [session, setSession] = useState<StudentStartAttemptResponse | null>(null);
   const [result, setResult] = useState<StudentAttemptResultResponse | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [reviewFlags, setReviewFlags] = useState<Record<string, boolean>>({});
   const [immediateFeedback, setImmediateFeedback] = useState<
     Record<string, ImmediateQuestionFeedback>
   >({});
   const [currentIdx, setCurrentIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [savingOption, setSavingOption] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [failedSave, setFailedSave] = useState<{ questionId: string; optionId: string } | null>(
+    null,
+  );
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -35,6 +113,11 @@ export function StudentActivityPage() {
     setResult(null);
     setSession(null);
     setCurrentIdx(0);
+    setReviewFlags({});
+    setSaveStatus("idle");
+    setSaveError(null);
+    setFailedSave(null);
+    setShowConfirmModal(false);
 
     if (attemptId) {
       rpcCall<StudentAttemptResultResponse>("student_get_attempt_result", {
@@ -55,6 +138,8 @@ export function StudentActivityPage() {
         .then((res) => {
           setSession(res);
           setAnswers(res.answers ?? {});
+          setReviewFlags(loadReviewFlags(res.attempt.id));
+          setNowMs(Date.now());
         })
         .catch((err) => {
           setError(err instanceof Error ? err.message : "Não foi possível iniciar a atividade.");
@@ -63,50 +148,135 @@ export function StudentActivityPage() {
     }
   }, [activityId, attemptId]);
 
-  const handleSelectOption = async (questionId: string, optionId: string) => {
-    if (!session || savingOption) return;
+  // Cronômetro atualizado a cada segundo enquanto a tentativa estiver ativa.
+  useEffect(() => {
+    if (!session || result) return;
+    const timerId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [session, result]);
 
-    setAnswers((prev) => ({ ...prev, [questionId]: optionId }));
-    setSavingOption(true);
-    try {
-      const res = await rpcCall<StudentSaveAnswerResponse>("student_save_answer", {
-        p_attempt_id: session.attempt.id,
-        p_question_id: questionId,
-        p_option_id: optionId,
+  const handleToggleReviewFlag = useCallback(
+    (questionId: string) => {
+      if (!session) return;
+      setReviewFlags((prev) => {
+        const next = { ...prev, [questionId]: !prev[questionId] };
+        saveReviewFlags(session.attempt.id, next);
+        return next;
       });
+    },
+    [session],
+  );
 
-      if (res.feedback) {
-        const feedback = res.feedback;
-        setImmediateFeedback((prev) => ({ ...prev, [questionId]: feedback }));
+  const persistAnswer = useCallback(
+    async (questionId: string, optionId: string) => {
+      if (!session) return;
+
+      setAnswers((prev) => ({ ...prev, [questionId]: optionId }));
+      setSaveStatus("saving");
+      setSaveError(null);
+      setFailedSave(null);
+
+      try {
+        const res = await rpcCall<StudentSaveAnswerResponse>("student_save_answer", {
+          p_attempt_id: session.attempt.id,
+          p_question_id: questionId,
+          p_option_id: optionId,
+        });
+
+        if (res.feedback) {
+          const feedback = res.feedback;
+          setImmediateFeedback((prev) => ({ ...prev, [questionId]: feedback }));
+        }
+        setSaveStatus("saved");
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Erro ao salvar resposta.";
+        setSaveStatus("error");
+        setSaveError(message);
+        setFailedSave({ questionId, optionId });
+        showToast({ type: "error", message });
       }
-    } catch (err) {
-      showToast({
-        type: "error",
-        message: err instanceof Error ? err.message : "Erro ao salvar resposta.",
-      });
-    } finally {
-      setSavingOption(false);
-    }
-  };
+    },
+    [session, showToast],
+  );
 
-  const handleSubmitAttempt = async () => {
+  const handleSelectOption = useCallback(
+    (questionId: string, optionId: string) => {
+      if (!session || saveStatus === "saving") return;
+      void persistAnswer(questionId, optionId);
+    },
+    [persistAnswer, saveStatus, session],
+  );
+
+  // Atalhos de teclado: ←/→ navegam, A–E / 1–5 selecionam alternativa, Escape fecha modal.
+  useEffect(() => {
+    if (!session || result) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && showConfirmModal) {
+        event.preventDefault();
+        setShowConfirmModal(false);
+        return;
+      }
+
+      if (showConfirmModal || event.ctrlKey || event.metaKey || event.altKey) return;
+
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        setCurrentIdx((idx) => Math.max(0, idx - 1));
+        return;
+      }
+
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        setCurrentIdx((idx) => Math.min(session.questions.length - 1, idx + 1));
+        return;
+      }
+
+      const question = session.questions[currentIdx];
+      if (!question) return;
+
+      let optionIndex = -1;
+      if (/^[1-5]$/.test(event.key)) {
+        optionIndex = Number(event.key) - 1;
+      } else {
+        const upper = event.key.toUpperCase();
+        optionIndex = OPTION_LETTERS.indexOf(upper as (typeof OPTION_LETTERS)[number]);
+      }
+
+      if (optionIndex >= 0 && optionIndex < question.options.length) {
+        event.preventDefault();
+        handleSelectOption(question.id, question.options[optionIndex].id);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [currentIdx, handleSelectOption, result, session, showConfirmModal]);
+
+  const handleConfirmSubmit = async () => {
     if (!session) return;
-
-    const unanswered = session.questions.filter((q) => !answers[q.id]).length;
-    if (
-      unanswered > 0 &&
-      !window.confirm(
-        `Ainda há ${unanswered} questão(ões) sem resposta. Deseja finalizar mesmo assim?`,
-      )
-    ) {
-      return;
-    }
 
     setSubmitting(true);
     try {
       const res = await rpcCall<StudentAttemptResultResponse>("student_submit_attempt", {
         p_attempt_id: session.attempt.id,
       });
+      clearReviewFlags(session.attempt.id);
+      setReviewFlags({});
+      setShowConfirmModal(false);
       setResult(res);
       showToast({
         type: "success",
@@ -122,6 +292,28 @@ export function StudentActivityPage() {
       setSubmitting(false);
     }
   };
+
+  const timerInfo = useMemo(() => {
+    if (!session) return null;
+    const startedMs = new Date(session.attempt.startedAt).getTime();
+    const elapsedSeconds = Number.isNaN(startedMs) ? 0 : Math.max(0, (nowMs - startedMs) / 1000);
+
+    let remainingSeconds: number | null = null;
+    if (session.activity.endsAt) {
+      const endsMs = new Date(session.activity.endsAt).getTime();
+      if (!Number.isNaN(endsMs)) {
+        remainingSeconds = Math.floor((endsMs - nowMs) / 1000);
+      }
+    }
+
+    return {
+      elapsedFormatted: formatDuration(elapsedSeconds),
+      remainingSeconds,
+      remainingFormatted: remainingSeconds !== null ? formatDuration(remainingSeconds) : null,
+      isExpired: remainingSeconds !== null && remainingSeconds <= 0,
+      isUrgent: remainingSeconds !== null && remainingSeconds > 0 && remainingSeconds <= 300,
+    };
+  }, [nowMs, session]);
 
   if (loading) return <LoadingState message="Preparando questões..." />;
 
@@ -259,12 +451,19 @@ export function StudentActivityPage() {
 
   const currentQuestion = session.questions[currentIdx];
   const selectedOptId = answers[currentQuestion.id];
+  const isCurrentFlagged = Boolean(reviewFlags[currentQuestion.id]);
   const feedback = immediateFeedback[currentQuestion.id];
   const answeredCount = session.questions.filter((q) => Boolean(answers[q.id])).length;
+  const unansweredIndices = session.questions
+    .map((q, idx) => (!answers[q.id] ? idx : -1))
+    .filter((idx) => idx >= 0);
+  const flaggedIndices = session.questions
+    .map((q, idx) => (reviewFlags[q.id] ? idx : -1))
+    .filter((idx) => idx >= 0);
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Link
             to={`/aluno/eixos/${session.activity.axisId}`}
@@ -275,39 +474,139 @@ export function StudentActivityPage() {
           </Link>
           <h1 className="text-xl font-bold text-slate-900">{session.activity.title}</h1>
         </div>
-        <span className="rounded-full bg-slate-200 px-3 py-1 text-xs font-semibold text-slate-800">
-          {answeredCount}/{session.questions.length} respondida(s)
+
+        <div className="flex flex-wrap items-center gap-2">
+          {timerInfo ? (
+            <span
+              aria-label="Tempo decorrido"
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700"
+            >
+              <Clock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              {timerInfo.elapsedFormatted}
+            </span>
+          ) : null}
+
+          {timerInfo?.remainingFormatted !== null && timerInfo?.remainingFormatted !== undefined ? (
+            <span
+              aria-label="Tempo restante até o prazo"
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                timerInfo.isExpired
+                  ? "bg-rose-100 text-rose-800"
+                  : timerInfo.isUrgent
+                    ? "bg-amber-100 text-amber-900"
+                    : "bg-sky-50 text-sky-800"
+              }`}
+            >
+              {timerInfo.isExpired ? "Prazo encerrado" : `Restam ${timerInfo.remainingFormatted}`}
+            </span>
+          ) : null}
+
+          <span className="rounded-full bg-slate-200 px-3 py-1 text-xs font-semibold text-slate-800">
+            {answeredCount}/{session.questions.length} respondida(s)
+          </span>
+        </div>
+      </div>
+
+      {/* Status de salvamento */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs" aria-live="polite">
+        <div className="flex items-center gap-2">
+          {saveStatus === "saving" ? (
+            <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              Salvando resposta...
+            </span>
+          ) : saveStatus === "saved" ? (
+            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Resposta salva automaticamente
+            </span>
+          ) : saveStatus === "error" ? (
+            <span className="inline-flex flex-wrap items-center gap-2 font-medium text-rose-700">
+              <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              {saveError || "Falha ao salvar resposta."}
+              {failedSave ? (
+                <button
+                  type="button"
+                  onClick={() => void persistAnswer(failedSave.questionId, failedSave.optionId)}
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  Tentar novamente
+                </button>
+              ) : null}
+            </span>
+          ) : (
+            <span className="text-slate-500">Suas respostas são salvas a cada seleção.</span>
+          )}
+        </div>
+
+        <span className="hidden text-slate-400 sm:inline">
+          Atalhos: ←/→ navegar · A–E ou 1–5 responder
         </span>
       </div>
 
       {/* Mapa numérico das questões */}
-      <div className="flex flex-wrap gap-1.5 rounded-2xl border border-slate-200 bg-white p-3">
+      <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200 bg-white p-3">
         {session.questions.map((q, idx) => {
           const isCurrent = idx === currentIdx;
           const isAnswered = Boolean(answers[q.id]);
+          const isFlagged = Boolean(reviewFlags[q.id]);
           return (
             <button
               key={q.id}
               type="button"
               onClick={() => setCurrentIdx(idx)}
-              className={`h-9 w-9 rounded-lg text-xs font-bold transition ${
+              aria-label={`Ir para questão ${idx + 1}${isFlagged ? " (marcada para revisar)" : isAnswered ? " (respondida)" : " (sem resposta)"}`}
+              className={`relative h-9 w-9 rounded-lg text-xs font-bold transition ${
                 isCurrent
                   ? "bg-slate-900 text-amber-400"
-                  : isAnswered
-                    ? "bg-emerald-100 text-emerald-800"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  : isFlagged
+                    ? "border border-amber-400 bg-amber-100 text-amber-900"
+                    : isAnswered
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
               }`}
             >
               {idx + 1}
+              {isFlagged ? (
+                <Flag
+                  className="absolute -right-1 -top-1 h-3 w-3 fill-amber-500 text-amber-700"
+                  aria-hidden="true"
+                />
+              ) : null}
             </button>
           );
         })}
+        {flaggedIndices.length > 0 ? (
+          <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-amber-800">
+            <Flag className="h-3 w-3 fill-amber-500 text-amber-700" aria-hidden="true" />
+            {flaggedIndices.length} marcada(s) para revisar
+          </span>
+        ) : null}
       </div>
 
       <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
-        <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-          Questão {currentIdx + 1} de {session.questions.length}
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+            Questão {currentIdx + 1} de {session.questions.length}
+          </p>
+          <button
+            type="button"
+            onClick={() => handleToggleReviewFlag(currentQuestion.id)}
+            aria-pressed={isCurrentFlagged}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+              isCurrentFlagged
+                ? "border-amber-400 bg-amber-50 text-amber-900"
+                : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
+            }`}
+          >
+            <Flag
+              className={`h-3.5 w-3.5 ${isCurrentFlagged ? "fill-amber-500 text-amber-700" : ""}`}
+              aria-hidden="true"
+            />
+            {isCurrentFlagged ? "Marcada para revisar" : "Marcar para revisar"}
+          </button>
+        </div>
 
         <div className="mt-3">
           <MarkdownContent content={currentQuestion.promptMarkdown} />
@@ -322,14 +621,15 @@ export function StudentActivityPage() {
         ) : null}
 
         <div className="mt-5 space-y-2.5">
-          {currentQuestion.options.map((option) => {
+          {currentQuestion.options.map((option, optIdx) => {
             const isSelected = selectedOptId === option.id;
+            const letter = OPTION_LETTERS[optIdx];
             return (
               <button
                 key={option.id}
                 type="button"
-                disabled={savingOption}
-                onClick={() => void handleSelectOption(currentQuestion.id, option.id)}
+                disabled={saveStatus === "saving"}
+                onClick={() => handleSelectOption(currentQuestion.id, option.id)}
                 className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm transition sm:text-base ${
                   isSelected
                     ? "border-amber-500 bg-amber-50 font-medium text-slate-900"
@@ -337,11 +637,13 @@ export function StudentActivityPage() {
                 }`}
               >
                 <span
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-xs ${
-                    isSelected ? "border-amber-600 bg-amber-500 text-slate-950" : "border-slate-300"
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${
+                    isSelected
+                      ? "border-amber-600 bg-amber-500 text-slate-950"
+                      : "border-slate-300 text-slate-500"
                   }`}
                 >
-                  {isSelected ? "●" : ""}
+                  {letter ?? optIdx + 1}
                 </span>
                 <span className="flex-1">{option.text}</span>
               </button>
@@ -390,14 +692,135 @@ export function StudentActivityPage() {
 
         <button
           type="button"
-          disabled={submitting}
-          onClick={() => void handleSubmitAttempt()}
+          disabled={submitting || saveStatus === "saving"}
+          onClick={() => setShowConfirmModal(true)}
           className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
         >
           <Send className="h-4 w-4 text-amber-400" aria-hidden="true" />
           {submitting ? "Enviando..." : "Finalizar tentativa"}
         </button>
       </div>
+
+      {/* Modal de resumo e confirmação antes de finalizar */}
+      {showConfirmModal ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-submit-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="confirm-submit-title" className="text-lg font-bold text-slate-900">
+                  Revisão antes de enviar
+                </h2>
+                <p className="mt-0.5 text-sm text-slate-600">
+                  Confira seu progresso antes de concluir a tentativa.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Fechar modal"
+                onClick={() => setShowConfirmModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                <p className="text-2xl font-extrabold text-emerald-700">{answeredCount}</p>
+                <p className="text-[11px] font-semibold uppercase text-emerald-800">Respondidas</p>
+              </div>
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3">
+                <p className="text-2xl font-extrabold text-rose-700">{unansweredIndices.length}</p>
+                <p className="text-[11px] font-semibold uppercase text-rose-800">Pendentes</p>
+              </div>
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                <p className="text-2xl font-extrabold text-amber-700">{flaggedIndices.length}</p>
+                <p className="text-[11px] font-semibold uppercase text-amber-800">Revisar</p>
+              </div>
+            </div>
+
+            {saveStatus === "error" ? (
+              <div className="mt-4">
+                <Banner
+                  variant="error"
+                  message="Há uma falha no salvamento da última resposta. Tente salvar novamente antes de enviar."
+                />
+              </div>
+            ) : null}
+
+            {unansweredIndices.length > 0 ? (
+              <div className="mt-4">
+                <p className="text-xs font-semibold uppercase text-slate-500">
+                  Questões sem resposta
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {unansweredIndices.map((idx) => (
+                    <button
+                      key={`unanswered-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        setCurrentIdx(idx);
+                        setShowConfirmModal(false);
+                      }}
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-800 hover:bg-rose-100"
+                    >
+                      Q{idx + 1}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {flaggedIndices.length > 0 ? (
+              <div className="mt-4">
+                <p className="text-xs font-semibold uppercase text-slate-500">
+                  Marcadas para revisar
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {flaggedIndices.map((idx) => (
+                    <button
+                      key={`flagged-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        setCurrentIdx(idx);
+                        setShowConfirmModal(false);
+                      }}
+                      className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                    >
+                      Q{idx + 1}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="mt-6 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setShowConfirmModal(false)}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Voltar à atividade
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleConfirmSubmit()}
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                <Send className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                {submitting ? "Enviando..." : "Confirmar envio"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
