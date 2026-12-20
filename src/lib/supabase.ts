@@ -67,10 +67,27 @@ export class RpcError extends Error {
 }
 
 const AUTH_ERROR_MARKERS = ["SESSION_EXPIRED", "AUTH_REQUIRED", "INVALID_SESSION", "UNAUTHORIZED"];
+const NETWORK_ERROR_MARKERS = [
+  "FAILED TO FETCH",
+  "NETWORKERROR",
+  "LOAD FAILED",
+  "FETCH FAILED",
+  "ERR_NAME_NOT_RESOLVED",
+  "ERR_INTERNET_DISCONNECTED",
+  "NETWORK REQUEST FAILED",
+];
+
+export const FRIENDLY_NETWORK_ERROR_MESSAGE =
+  "Não foi possível conectar ao servidor. Verifique sua internet, se sua rede/DNS permite o acesso ao banco de dados ou tente novamente em alguns instantes.";
 
 function isAuthenticationFailure(message: string, code?: string): boolean {
   const normalized = `${code ?? ""} ${message}`.toUpperCase();
   return AUTH_ERROR_MARKERS.some((marker) => normalized.includes(marker));
+}
+
+export function isNetworkFailure(message: string, code?: string): boolean {
+  const normalized = `${code ?? ""} ${message}`.toUpperCase();
+  return NETWORK_ERROR_MARKERS.some((marker) => normalized.includes(marker));
 }
 
 export interface RpcCallOptions {
@@ -104,9 +121,32 @@ export async function rpcCall<T>(
     payload.p_token = token;
   }
 
-  const { data, error } = await supabase.rpc(fnName, payload);
+  let result: Awaited<ReturnType<typeof supabase.rpc>>;
+  try {
+    result = await supabase.rpc(fnName, payload);
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    if (isNetworkFailure(raw)) {
+      throw new RpcError(FRIENDLY_NETWORK_ERROR_MESSAGE, {
+        code: "NETWORK_ERROR",
+        isAuthError: false,
+      });
+    }
+    throw new RpcError(raw || "Erro inesperado ao comunicar com o servidor.", {
+      code: "RPC_EXCEPTION",
+      isAuthError: false,
+    });
+  }
+
+  const { data, error } = result;
 
   if (error) {
+    if (isNetworkFailure(error.message, error.code)) {
+      throw new RpcError(FRIENDLY_NETWORK_ERROR_MESSAGE, {
+        code: "NETWORK_ERROR",
+        isAuthError: false,
+      });
+    }
     const authFailure = isAuthenticationFailure(error.message, error.code);
     if (authFailure) {
       clearStoredSessionToken();

@@ -123,4 +123,24 @@ describe("Frontend — LoginPage (sem auto-cadastro) e MarkdownContent", () => {
       expect(screen.getByText(/Nome de usuário ou PIN inválidos/i)).toBeTruthy();
     });
   });
+
+  it("exibe mensagem amigável em falha de rede/DNS no login em vez de TypeError técnico", async () => {
+    mockRpcCall.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+    renderLogin();
+
+    fireEvent.change(screen.getByLabelText(/Nome de Usuário/i), {
+      target: { value: "admin" },
+    });
+    fireEvent.change(screen.getByLabelText(/PIN de Acesso/i), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Entrar na Sala do Templo/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Failed to fetch/i)).toBeNull();
+      expect(screen.getByText("Sem conexão com o servidor")).toBeTruthy();
+      expect(screen.getByText(/Não foi possível conectar ao servidor/i)).toBeTruthy();
+    });
+  });
 });

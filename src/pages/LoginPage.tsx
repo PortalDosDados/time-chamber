@@ -5,21 +5,67 @@ import { z } from "zod";
 import { Banner } from "@/components/Banner";
 import { LoadingState } from "@/components/LoadingState";
 import { useAuth } from "@/contexts/AuthContext";
-import { isSupabaseConfigured } from "@/lib/supabase";
+import {
+  FRIENDLY_NETWORK_ERROR_MESSAGE,
+  RpcError,
+  isNetworkFailure,
+  isSupabaseConfigured,
+} from "@/lib/supabase";
 
 const loginFormSchema = z.object({
   username: z.string().trim().min(3, "Informe seu nome de usuário."),
   pin: z.string().trim().min(4, "Informe seu PIN com pelo menos 4 caracteres."),
 });
 
-function formatAuthError(rawMessage: string): string {
-  if (/^INVALID_CREDENTIALS\b/i.test(rawMessage)) {
-    return "Nome de usuário ou PIN inválidos.";
+interface AuthErrorAlert {
+  title?: string;
+  message: string;
+}
+
+function formatAuthError(err: unknown): AuthErrorAlert {
+  const rawMessage =
+    err instanceof Error ? err.message : "Não foi possível entrar. Tente novamente.";
+  const code = err instanceof RpcError ? err.code : undefined;
+
+  if (code === "NETWORK_ERROR" || isNetworkFailure(rawMessage, code)) {
+    return {
+      title: "Sem conexão com o servidor",
+      message: FRIENDLY_NETWORK_ERROR_MESSAGE,
+    };
   }
 
-  return (
-    rawMessage.replace(/^[A-Z_]+:\s*/u, "").trim() || "Não foi possível entrar. Tente novamente."
-  );
+  if (code === "SUPABASE_NOT_CONFIGURED" || /^SUPABASE_NOT_CONFIGURED\b/i.test(rawMessage)) {
+    return {
+      title: "Plataforma não configurada",
+      message: "O endereço do banco de dados não está configurado neste ambiente.",
+    };
+  }
+
+  if (/^INVALID_CREDENTIALS\b/i.test(rawMessage)) {
+    return {
+      title: "Acesso recusado",
+      message: "Nome de usuário ou PIN inválidos.",
+    };
+  }
+
+  if (/\b(USER_INACTIVE|ACCOUNT_DISABLED|INACTIVE)\b/i.test(rawMessage)) {
+    return {
+      title: "Conta desativada",
+      message: "Esta conta está desativada. Procure o administrador.",
+    };
+  }
+
+  if (/\b(TOO_MANY_ATTEMPTS|ACCOUNT_LOCKED|LOCKED|RATE_LIMIT)\b/i.test(rawMessage)) {
+    return {
+      title: "Acesso temporariamente bloqueado",
+      message: "Muitas tentativas incorretas. Aguarde alguns minutos e tente novamente.",
+    };
+  }
+
+  return {
+    message:
+      rawMessage.replace(/^[A-Z_]+:\s*/u, "").trim() || "Não foi possível entrar. Tente novamente.",
+  };
 }
 
 export function LoginPage() {
@@ -30,7 +76,7 @@ export function LoginPage() {
   const [pin, setPin] = useState("");
   const [showPin, setShowPin] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorAlert, setErrorAlert] = useState<AuthErrorAlert | null>(null);
 
   if (isLoading) {
     return (
@@ -46,11 +92,11 @@ export function LoginPage() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setErrorMessage(null);
+    setErrorAlert(null);
 
     const parsed = loginFormSchema.safeParse({ username, pin });
     if (!parsed.success) {
-      setErrorMessage(parsed.error.issues[0]?.message ?? "Dados inválidos.");
+      setErrorAlert({ message: parsed.error.issues[0]?.message ?? "Dados inválidos." });
       return;
     }
 
@@ -59,9 +105,7 @@ export function LoginPage() {
       const loggedUser = await login(parsed.data.username, parsed.data.pin);
       navigate(loggedUser.role === "ADMIN" ? "/admin" : "/aluno", { replace: true });
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Não foi possível entrar. Tente novamente.";
-      setErrorMessage(formatAuthError(message));
+      setErrorAlert(formatAuthError(err));
     } finally {
       setSubmitting(false);
     }
@@ -89,7 +133,14 @@ export function LoginPage() {
           />
         ) : null}
 
-        {errorMessage ? <Banner variant="error" message={errorMessage} className="mt-5" /> : null}
+        {errorAlert ? (
+          <Banner
+            variant="error"
+            title={errorAlert.title}
+            message={errorAlert.message}
+            className="mt-5"
+          />
+        ) : null}
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
           <div>
