@@ -145,11 +145,11 @@ export function AdminAxisDetailPage() {
             </h2>
           </div>
 
-          <form onSubmit={handleAddTopic} className="mt-4 grid gap-2 sm:grid-cols-6">
+          <form onSubmit={handleAddTopic} className="mt-4 grid gap-2 sm:grid-cols-12">
             <select
               value={topicParentId}
               onChange={(e) => setTopicParentId(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-2"
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-4"
             >
               <option value="">Tópico raiz (sem pai)</option>
               {detail.topics.map((t) => (
@@ -164,19 +164,19 @@ export function AdminAxisDetailPage() {
               placeholder="Cód. (1.1)"
               value={topicCode}
               onChange={(e) => setTopicCode(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-2"
             />
             <input
               type="text"
               placeholder="Nome do tópico"
               value={topicName}
               onChange={(e) => setTopicName(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-2"
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-4"
             />
             <button
               type="submit"
               disabled={savingTopic}
-              className="inline-flex items-center justify-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 sm:col-span-2"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
               Incluir

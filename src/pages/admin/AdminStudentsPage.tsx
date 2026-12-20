@@ -450,7 +450,7 @@ export function AdminStudentsPage() {
             <input
               id="student-pin"
               type="text"
-              placeholder="Vazio = gerar 6 dígitos"
+              placeholder="Auto (6 dígitos)"
               value={newPin}
               onChange={(e) => setNewPin(e.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"

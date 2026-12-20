@@ -380,8 +380,8 @@ export function AdminActivitiesPage() {
                 }}
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               >
-                <option value="PRACTICE">Treino (não entra na média)</option>
-                <option value="GRADED">Avaliativa (entra na média)</option>
+                <option value="PRACTICE">Treino (sem média)</option>
+                <option value="GRADED">Avaliativa (com média)</option>
               </select>
             </div>
             <div>

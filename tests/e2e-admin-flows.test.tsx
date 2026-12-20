@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
@@ -86,6 +86,11 @@ describe("Fluxos E2E do Administrador", () => {
     window.localStorage.clear();
     vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      value: vi.fn(),
+      configurable: true,
+      writable: true,
+    });
   });
 
   afterEach(() => {
@@ -443,7 +448,9 @@ describe("Fluxos E2E do Administrador", () => {
       expect(screen.getByText(/Questão de Estruturas sobre pilhas\?/i)).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole("link", { name: /^Atividades$/i }));
+    fireEvent.click(
+      within(screen.getByRole("navigation")).getByRole("link", { name: /^Atividades$/i }),
+    );
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /Sortear questões/i })).toBeTruthy();
@@ -750,13 +757,30 @@ describe("Fluxos E2E do Administrador", () => {
       expect(screen.getByText("Um algoritmo precisa ser finito.")).toBeTruthy();
     });
 
-    // Duplica questão existente
+    // Duplica questão existente -> exibe estado explícito e botão Cancelar
     fireEvent.click(screen.getByRole("button", { name: "Duplicar questão" }));
+    expect(screen.getByText("Duplicar questão (nova cópia)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancelar" })).toBeTruthy();
     expect(
       (screen.getByPlaceholderText("Digite o enunciado em Markdown...") as HTMLTextAreaElement)
         .value,
     ).toBe("Um algoritmo precisa ser finito. (cópia)");
 
+    // Transição direta Duplicar -> Editar (sem cancelar antes)
+    fireEvent.click(screen.getByRole("button", { name: "Editar questão" }));
+    expect(screen.getByText("Editar questão")).toBeTruthy();
+    expect(
+      (screen.getByPlaceholderText("Digite o enunciado em Markdown...") as HTMLTextAreaElement)
+        .value,
+    ).toBe("Um algoritmo precisa ser finito.");
+    expect(screen.getByRole("button", { name: /Atualizar questão/i })).toBeTruthy();
+
+    // Cancelar volta para Nova questão
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(screen.getByText("Nova questão")).toBeTruthy();
+
+    // Duplica novamente e salva a cópia
+    fireEvent.click(screen.getByRole("button", { name: "Duplicar questão" }));
     fireEvent.click(screen.getByRole("button", { name: /Salvar questão/i }));
     await waitFor(() => {
       expect(screen.getByText("Um algoritmo precisa ser finito. (cópia)")).toBeTruthy();
@@ -770,7 +794,9 @@ describe("Fluxos E2E do Administrador", () => {
     expect(revokeObjectUrlMock).toHaveBeenCalledTimes(2);
 
     // Navega para Atividades
-    fireEvent.click(screen.getByRole("link", { name: "Atividades" }));
+    fireEvent.click(
+      within(screen.getByRole("navigation")).getByRole("link", { name: "Atividades" }),
+    );
     await waitFor(() => {
       expect(screen.getByText("Treino de Variáveis")).toBeTruthy();
       expect(screen.getByText("Prova Final de Lógica")).toBeTruthy();

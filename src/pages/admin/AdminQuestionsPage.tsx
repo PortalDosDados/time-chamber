@@ -9,7 +9,16 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
+import { Link } from "react-router-dom";
 import { Banner } from "@/components/Banner";
 import { EmptyState, LoadingState } from "@/components/LoadingState";
 import { MarkdownContent } from "@/components/MarkdownContent";
@@ -50,7 +59,9 @@ export function AdminQuestionsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const formRef = useRef<HTMLFormElement | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [isDuplicating, setIsDuplicating] = useState(false);
   const [qType, setQType] = useState<QuestionType>("MULTIPLE_CHOICE");
   const [promptMarkdown, setPromptMarkdown] = useState("");
   const [imageUrl, setImageUrl] = useState("");
@@ -106,6 +117,7 @@ export function AdminQuestionsPage() {
 
   const resetForm = () => {
     setEditingId(null);
+    setIsDuplicating(false);
     setQType("MULTIPLE_CHOICE");
     setPromptMarkdown("");
     setImageUrl("");
@@ -238,18 +250,20 @@ export function AdminQuestionsPage() {
   const hasActiveFilters = Boolean(searchQuery.trim() || filterTopicId || filterType !== "ALL");
 
   const handleEditQuestion = (q: AdminQuestionDto) => {
+    setIsDuplicating(false);
     setEditingId(q.id);
     setQType(q.type);
     setPromptMarkdown(q.promptMarkdown);
     setImageUrl(q.imageUrl ?? "");
     setExplanationMarkdown(q.explanationMarkdown ?? "");
-    setSelectedTopicIds(q.topicIds);
+    setSelectedTopicIds([...q.topicIds]);
     setOptions(q.options.map((o) => ({ text: o.text, isCorrect: o.isCorrect })));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   const handleDuplicateQuestion = (q: AdminQuestionDto) => {
     setEditingId(null);
+    setIsDuplicating(true);
     setQType(q.type);
     setPromptMarkdown(`${q.promptMarkdown} (cópia)`);
     setImageUrl(q.imageUrl ?? "");
@@ -260,7 +274,7 @@ export function AdminQuestionsPage() {
       type: "info",
       message: "Questão duplicada no formulário. Ajuste e salve para criar a cópia.",
     });
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   const handleExportQuestions = (format: "json" | "csv") => {
@@ -362,7 +376,11 @@ export function AdminQuestionsPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Banco de Questões</h1>
           <p className="text-sm text-slate-600">
-            Markdown, blocos de código, imagens e vínculo direto com os Tópicos do eixo.
+            As questões ficam disponíveis para todo o eixo. Depois de cadastrar, vincule-as em{" "}
+            <Link to="/admin/atividades" className="font-semibold text-amber-700 hover:underline">
+              Atividades
+            </Link>
+            .
           </p>
         </div>
         {selectedAxisId ? (
@@ -461,11 +479,16 @@ export function AdminQuestionsPage() {
 
       {selectedAxisId ? (
         <form
+          ref={formRef}
           onSubmit={handleSaveQuestion}
           className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
         >
           <h2 className="text-base font-semibold text-slate-900">
-            {editingId ? "Editar questão" : "Nova questão"}
+            {editingId
+              ? "Editar questão"
+              : isDuplicating
+                ? "Duplicar questão (nova cópia)"
+                : "Nova questão"}
           </h2>
 
           <div className="sm:max-w-xs">
@@ -621,7 +644,7 @@ export function AdminQuestionsPage() {
           </div>
 
           <div className="flex justify-end gap-2">
-            {editingId ? (
+            {editingId || isDuplicating ? (
               <button
                 type="button"
                 onClick={resetForm}
@@ -669,7 +692,7 @@ export function AdminQuestionsPage() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Buscar por enunciado, alternativa ou explicação..."
+                  placeholder="Buscar enunciado ou alternativa..."
                   className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-9 text-sm"
                 />
               </div>
