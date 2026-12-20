@@ -1,12 +1,4 @@
-import {
-  FileUp,
-  HelpCircle,
-  Image as ImageIcon,
-  Pencil,
-  Plus,
-  Search,
-  Trash2,
-} from "lucide-react";
+import { FileUp, HelpCircle, Image as ImageIcon, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { Banner } from "@/components/Banner";
 import { EmptyState, LoadingState } from "@/components/LoadingState";
@@ -220,9 +212,7 @@ export function AdminQuestionsPage() {
     });
   }, [questions, filterType, filterTopicId, searchQuery]);
 
-  const hasActiveFilters = Boolean(
-    searchQuery.trim() || filterTopicId || filterType !== "ALL",
-  );
+  const hasActiveFilters = Boolean(searchQuery.trim() || filterTopicId || filterType !== "ALL");
 
   const handleEditQuestion = (q: AdminQuestionDto) => {
     setEditingId(q.id);

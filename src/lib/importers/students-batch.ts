@@ -40,7 +40,12 @@ function splitRowColumns(line: string): string[] {
   const sep = line.includes(";") ? ";" : line.includes(",") ? "," : null;
   if (!sep) return [line.trim()];
 
-  return line.split(sep).map((cell) => cell.trim().replace(/^["']|["']$/g, "").trim());
+  return line.split(sep).map((cell) =>
+    cell
+      .trim()
+      .replace(/^["']|["']$/g, "")
+      .trim(),
+  );
 }
 
 export function parseStudentsBatchInput(rawText: string): BatchStudentParseResult {
