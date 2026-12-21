@@ -12,6 +12,15 @@ export default defineConfig({
   },
   build: {
     target: "es2022",
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "vendor-react": ["react", "react-dom", "react-router-dom"],
+          "vendor-supabase": ["@supabase/supabase-js"],
+          "vendor-markdown": ["react-markdown", "remark-gfm", "rehype-highlight", "highlight.js"],
+        },
+      },
+    },
   },
   test: {
     environment: "jsdom",

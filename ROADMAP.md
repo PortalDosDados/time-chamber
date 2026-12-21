@@ -5,7 +5,7 @@ Registro centralizado da evolução do projeto: etapas concluídas, estado atual
 ## Estado Atual
 
 - **Branch principal:** `main`
-- **Último commit registrado:** `0d3128b` (`feat(aluno): adiciona gamificacao enxuta com combos, celebracoes e trilha visual`)
+- **Último commit registrado:** `4dfeb83` (`fix(aluno): alinha nos da trilha visual, evita quebra em ofensiva e atualiza ROADMAP`)
 - **Produção (GitHub Pages):** `https://portaldosdados.github.io/time-chamber/`
 - **Backend:** Supabase (PostgreSQL, RPCs `SECURITY DEFINER`, RLS em todas as tabelas `public.*`, Storage para imagens de questões)
 - **Qualidade e Testes (última validação local):**
@@ -52,16 +52,15 @@ Registro centralizado da evolução do projeto: etapas concluídas, estado atual
   - **Celebrações leves em CSS:** componente `CelebrationBurst` (sem libs pesadas, respeitando `prefers-reduced-motion`), destaque de **Melhor Combo** e **"+X XP"** no resumo final, e detecção de subida de nível / nova conquista via `localStorage` no Dashboard do aluno.
   - **Trilha visual no eixo:** nós circulares conectados com cores de status e estrela para tópicos dominados (`≥ 70%`) na Trilha de Domínio por Tópico.
   - **Fora de escopo deliberadamente:** vidas/corações que bloqueiam estudo, loja virtual/moedas e ligas com promoção/rebaixamento.
+- `4dfeb83` — Alinhamento vertical dos nós da trilha visual entre tópico pai e subtópicos e `whitespace-nowrap` no status da ofensiva diária.
+
+### 7. Higiene e Estabilidade Técnica
+
+- (pendente de commit) Atualização dos SHAs das GitHub Actions em `.github/workflows/deploy.yml` (Node.js 22/24), configuração de `manualChunks` no `vite.config.ts` (`vendor-react`, `vendor-supabase`, `vendor-markdown`) e atualização de `.gemini/rules/00-overview.md` (`write-excel-file` e `@playwright/test`).
 
 ---
 
 ## Backlog — Próximos Passos
-
-### Prioridade Alta (Manutenção e Estabilidade)
-
-- [ ] **Atualizar actions do CI para Node 22/24**: resolver avisos de depreciação de Node.js 20 nas GitHub Actions fixadas em `.github/workflows/deploy.yml` (`checkout`, `setup-node`, `configure-pages`, `upload-artifact`).
-- [ ] **Otimizar bundles no Vite (`manualChunks`)**: reduzir o tamanho do chunk principal (`index-*.js` ~605 kB e `MarkdownContent-*.js` ~348 kB) para acelerar carregamento inicial.
-- [ ] **Atualizar documentação de regras**: alinhar `.gemini/rules/00-overview.md` substituindo a menção antiga a `xlsx` por `write-excel-file`.
 
 ### Prioridade Média (Evoluções de Produto)
 

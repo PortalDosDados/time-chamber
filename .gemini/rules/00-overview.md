@@ -13,8 +13,8 @@
 
 - Frontend SPA: `react`, `react-dom`, `react-router-dom` (`HashRouter`), `typescript` (`strict: true`, `@/* -> src/*`), `vite`, `@vitejs/plugin-react`, `tailwindcss`, `@tailwindcss/postcss`.
 - Dados & BaaS: `@supabase/supabase-js` (PostgreSQL, `pgcrypto`, RLS, Storage).
-- Parsers & UI: `xlsx`, `react-markdown`, `remark-gfm`, `rehype-highlight`, `highlight.js`, `lucide-react`.
-- Qualidade & Testes: `zod`, `vitest`, `@testing-library/react`, `jsdom`, `eslint`, `prettier`.
+- Parsers & UI: `write-excel-file`, `react-markdown`, `remark-gfm`, `rehype-highlight`, `highlight.js`, `lucide-react`.
+- Qualidade & Testes: `zod`, `vitest`, `@testing-library/react`, `jsdom`, `@playwright/test`, `eslint`, `prettier`.
 - CI/CD: GitHub Actions (`.github/workflows/deploy.yml`) com validação obrigatória de CI e deploy opcional para GitHub Pages.
 
 ## Comandos Fundamentais (`DIRETRIZ`)
