@@ -5,7 +5,7 @@ Registro centralizado da evolução do projeto: etapas concluídas, estado atual
 ## Estado Atual
 
 - **Branch principal:** `main`
-- **Último commit registrado:** `c4fd8a8` (`fix(admin): corrige transicao duplicar/editar e ajusta layout e placeholders`)
+- **Último commit registrado:** `0d3128b` (`feat(aluno): adiciona gamificacao enxuta com combos, celebracoes e trilha visual`)
 - **Produção (GitHub Pages):** `https://portaldosdados.github.io/time-chamber/`
 - **Backend:** Supabase (PostgreSQL, RPCs `SECURITY DEFINER`, RLS em todas as tabelas `public.*`, Storage para imagens de questões)
 - **Qualidade e Testes (última validação local):**
@@ -47,7 +47,7 @@ Registro centralizado da evolução do projeto: etapas concluídas, estado atual
 
 ### 6. Gamificação Enxuta (100% Frontend)
 
-- (pendente de commit) Evolução visual sem alterações no banco de dados:
+- `0d3128b` — Evolução visual sem alterações no banco de dados:
   - **Feedback ao vivo ao responder:** barra de progresso (`role="progressbar"`) e contador de **combo de acertos seguidos** na Revisão Guiada e em atividades com `feedbackPolicy === "IMMEDIATE"` (preservando anti-cola em avaliações).
   - **Celebrações leves em CSS:** componente `CelebrationBurst` (sem libs pesadas, respeitando `prefers-reduced-motion`), destaque de **Melhor Combo** e **"+X XP"** no resumo final, e detecção de subida de nível / nova conquista via `localStorage` no Dashboard do aluno.
   - **Trilha visual no eixo:** nós circulares conectados com cores de status e estrela para tópicos dominados (`≥ 70%`) na Trilha de Domínio por Tópico.

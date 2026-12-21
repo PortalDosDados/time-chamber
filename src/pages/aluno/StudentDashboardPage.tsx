@@ -214,11 +214,11 @@ export function StudentDashboardPage() {
                 <p className="text-xs text-slate-600">
                   Recorde: {gamification.bestStreak} ·{" "}
                   <span
-                    className={
+                    className={`whitespace-nowrap ${
                       gamification.studiedToday
                         ? "font-semibold text-emerald-700"
                         : "font-medium text-amber-800"
-                    }
+                    }`}
                   >
                     {gamification.studiedToday ? "Estudou hoje" : "Estude hoje para manter"}
                   </span>

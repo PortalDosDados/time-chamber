@@ -394,8 +394,8 @@ export function StudentAxisPage() {
                     : "border-2 border-slate-300 bg-slate-100 text-slate-400";
               const connectorColor = isMastered ? "bg-emerald-300" : "bg-slate-200";
               return (
-                <div key={item.topicId} className={`flex gap-3 ${depth > 0 ? "ml-6" : ""}`}>
-                  <div className="flex flex-col items-center">
+                <div key={item.topicId} className="flex gap-3">
+                  <div className="flex w-10 shrink-0 flex-col items-center">
                     <div
                       aria-label={
                         isMastered
@@ -429,7 +429,9 @@ export function StudentAxisPage() {
                     ) : null}
                   </div>
 
-                  <div className={`min-w-0 flex-1 ${!isLast ? "pb-4" : "pb-1"}`}>
+                  <div
+                    className={`min-w-0 flex-1 ${depth > 0 ? "pl-3" : ""} ${!isLast ? "pb-4" : "pb-1"}`}
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-semibold text-slate-800">
                         {item.code ? `${item.code} — ` : ""}
