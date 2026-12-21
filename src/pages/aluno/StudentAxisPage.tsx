@@ -1,11 +1,13 @@
 import {
   ArrowLeft,
+  Circle,
   ClipboardCheck,
   Flame,
   Layers,
   LogOut,
   PlayCircle,
   Sparkles,
+  Star,
   Trophy,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -368,45 +370,90 @@ export function StudentAxisPage() {
             </span>
           </div>
 
-          <div className="mt-4 space-y-3">
-            {orderedTopics.map(({ item, depth }) => {
+          <div className="mt-5">
+            {orderedTopics.map(({ item, depth }, idx) => {
               const pct = item.officialAccuracyPct;
+              const isMastered = pct !== null && pct >= 70;
+              const isMedium = pct !== null && pct >= 50 && pct < 70;
+              const isLow = pct !== null && pct < 50;
+              const isLast = idx === orderedTopics.length - 1;
               const barColor =
                 pct === null
                   ? "bg-slate-300"
-                  : pct >= 70
+                  : isMastered
                     ? "bg-emerald-500"
-                    : pct >= 50
+                    : isMedium
                       ? "bg-amber-500"
                       : "bg-rose-500";
+              const nodeColor = isMastered
+                ? "bg-emerald-500 text-white shadow-xs"
+                : isMedium
+                  ? "bg-amber-500 text-white shadow-xs"
+                  : isLow
+                    ? "bg-rose-500 text-white shadow-xs"
+                    : "border-2 border-slate-300 bg-slate-100 text-slate-400";
+              const connectorColor = isMastered ? "bg-emerald-300" : "bg-slate-200";
               return (
-                <div
-                  key={item.topicId}
-                  className={depth > 0 ? "border-l-2 border-slate-200 pl-4" : ""}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-slate-800">
-                      {item.code ? `${item.code} — ` : ""}
-                      {item.name}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-2 text-slate-600">
-                      {item.reviewTotal > 0 ? (
-                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                          Revisão: {item.reviewCorrect}/{item.reviewTotal}
-                        </span>
-                      ) : null}
-                      <span className="font-semibold text-slate-800">
-                        {pct !== null
-                          ? `${pct.toFixed(0)}% (${item.officialCorrect}/${item.officialTotal})`
-                          : "Sem tentativas"}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                <div key={item.topicId} className={`flex gap-3 ${depth > 0 ? "ml-6" : ""}`}>
+                  <div className="flex flex-col items-center">
                     <div
-                      className={`h-full rounded-full transition-all ${barColor}`}
-                      style={{ width: `${pct !== null ? Math.max(4, pct) : 0}%` }}
-                    />
+                      aria-label={
+                        isMastered
+                          ? "Tópico dominado"
+                          : isMedium
+                            ? "Tópico em evolução"
+                            : isLow
+                              ? "Tópico para reforçar"
+                              : "Tópico sem tentativas"
+                      }
+                      className={`flex shrink-0 items-center justify-center rounded-full font-bold ${
+                        depth > 0 ? "h-8 w-8 text-[10px]" : "h-10 w-10 text-[11px]"
+                      } ${nodeColor}`}
+                    >
+                      {isMastered ? (
+                        <Star
+                          className={`${depth > 0 ? "h-4 w-4" : "h-5 w-5"} fill-current`}
+                          aria-hidden="true"
+                        />
+                      ) : pct !== null ? (
+                        `${Math.round(pct)}%`
+                      ) : (
+                        <Circle
+                          className={depth > 0 ? "h-3.5 w-3.5" : "h-4 w-4"}
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                    {!isLast ? (
+                      <div className={`my-1 w-0.5 flex-1 min-h-4 ${connectorColor}`} />
+                    ) : null}
+                  </div>
+
+                  <div className={`min-w-0 flex-1 ${!isLast ? "pb-4" : "pb-1"}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-slate-800">
+                        {item.code ? `${item.code} — ` : ""}
+                        {item.name}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2 text-slate-600">
+                        {item.reviewTotal > 0 ? (
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                            Revisão: {item.reviewCorrect}/{item.reviewTotal}
+                          </span>
+                        ) : null}
+                        <span className="font-semibold text-slate-800">
+                          {pct !== null
+                            ? `${pct.toFixed(0)}% (${item.officialCorrect}/${item.officialTotal})`
+                            : "Sem tentativas"}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                        style={{ width: `${pct !== null ? Math.max(4, pct) : 0}%` }}
+                      />
+                    </div>
                   </div>
                 </div>
               );

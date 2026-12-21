@@ -112,3 +112,31 @@ export function formatRelativeStudyDate(iso: string | null, referenceDate = new 
     year: "numeric",
   }).format(parsed);
 }
+
+export interface AnswerStreakInfo {
+  currentStreak: number;
+  bestStreak: number;
+}
+
+export function computeAnswerStreak(
+  questionIds: string[],
+  resultsByQuestion: Record<string, { isCorrect: boolean } | undefined>,
+): AnswerStreakInfo {
+  let running = 0;
+  let best = 0;
+  let lastAnsweredStreak = 0;
+
+  for (const id of questionIds) {
+    const result = resultsByQuestion[id];
+    if (!result) continue;
+    if (result.isCorrect) {
+      running += 1;
+      if (running > best) best = running;
+    } else {
+      running = 0;
+    }
+    lastAnsweredStreak = running;
+  }
+
+  return { currentStreak: lastAnsweredStreak, bestStreak: best };
+}

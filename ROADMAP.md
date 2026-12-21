@@ -10,7 +10,7 @@ Registro centralizado da evolução do projeto: etapas concluídas, estado atual
 - **Backend:** Supabase (PostgreSQL, RPCs `SECURITY DEFINER`, RLS em todas as tabelas `public.*`, Storage para imagens de questões)
 - **Qualidade e Testes (última validação local):**
   - `vitest` + cobertura V8 (`format:check`, `typecheck`, `lint`, `test:coverage`, `test:e2e`, `build`)
-  - `12` arquivos de teste / `42` testes unitários e de integração (`85,16%` statements/lines, `72,12%` branches, `61,92%` functions)
+  - `12` arquivos de teste / `44` testes unitários e de integração (`85,77%` statements/lines, `73,58%` branches, `63,06%` functions)
   - `3` fluxos E2E com Playwright no Chromium (`e2e/sala-do-templo.spec.ts`)
 
 ---
@@ -44,6 +44,14 @@ Registro centralizado da evolução do projeto: etapas concluídas, estado atual
 
 - `98c332c` — Duplicação e exportação de questões (JSON/CSV compatíveis com o importador), duplicação de atividades, publicação/ocultação rápida e filtros em Atividades.
 - `c4fd8a8` — Correção da transição `Duplicar → Editar → Cancelar → Duplicar`, scroll automático ao formulário, ajuste de grid na inclusão de tópicos, badges sem quebra de linha em Relatórios e melhoria de placeholders.
+
+### 6. Gamificação Enxuta (100% Frontend)
+
+- (pendente de commit) Evolução visual sem alterações no banco de dados:
+  - **Feedback ao vivo ao responder:** barra de progresso (`role="progressbar"`) e contador de **combo de acertos seguidos** na Revisão Guiada e em atividades com `feedbackPolicy === "IMMEDIATE"` (preservando anti-cola em avaliações).
+  - **Celebrações leves em CSS:** componente `CelebrationBurst` (sem libs pesadas, respeitando `prefers-reduced-motion`), destaque de **Melhor Combo** e **"+X XP"** no resumo final, e detecção de subida de nível / nova conquista via `localStorage` no Dashboard do aluno.
+  - **Trilha visual no eixo:** nós circulares conectados com cores de status e estrela para tópicos dominados (`≥ 70%`) na Trilha de Domínio por Tópico.
+  - **Fora de escopo deliberadamente:** vidas/corações que bloqueiam estudo, loja virtual/moedas e ligas com promoção/rebaixamento.
 
 ---
 

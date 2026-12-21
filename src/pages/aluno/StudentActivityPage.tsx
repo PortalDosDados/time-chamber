@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Clock,
   Flag,
+  Flame,
   Loader2,
   RotateCcw,
   Send,
@@ -15,9 +16,11 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Banner } from "@/components/Banner";
+import { CelebrationBurst } from "@/components/CelebrationBurst";
 import { LoadingState } from "@/components/LoadingState";
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { useToast } from "@/contexts/ToastContext";
+import { computeAnswerStreak } from "@/lib/gamification";
 import { rpcCall } from "@/lib/supabase";
 import type {
   ImmediateQuestionFeedback,
@@ -351,20 +354,23 @@ export function StudentActivityPage() {
           <span className="text-xs text-slate-500">Tentativa #{result.attempt.attemptNumber}</span>
         </div>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Nota oficial (escala 0 a 10)
-          </p>
-          <p
-            className={`mt-2 text-4xl font-extrabold ${
-              result.attempt.score >= 7 ? "text-emerald-600" : "text-rose-600"
-            }`}
-          >
-            {result.attempt.score.toFixed(2).replace(".", ",")}
-          </p>
-          <p className="mt-1 text-sm text-slate-600">
-            {result.correctCount} acerto(s) em {result.totalCount} questão(ões)
-          </p>
+        <section className="animate-chamber-pop relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs">
+          {result.attempt.score >= 7 ? <CelebrationBurst /> : null}
+          <div className="relative z-10">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Nota oficial (escala 0 a 10)
+            </p>
+            <p
+              className={`mt-2 text-4xl font-extrabold ${
+                result.attempt.score >= 7 ? "text-emerald-600" : "text-rose-600"
+              }`}
+            >
+              {result.attempt.score.toFixed(2).replace(".", ",")}
+            </p>
+            <p className="mt-1 text-sm text-slate-600">
+              {result.correctCount} acerto(s) em {result.totalCount} questão(ões)
+            </p>
+          </div>
         </section>
 
         {!result.feedbackVisible ? (
@@ -465,6 +471,14 @@ export function StudentActivityPage() {
   const flaggedIndices = session.questions
     .map((q, idx) => (reviewFlags[q.id] ? idx : -1))
     .filter((idx) => idx >= 0);
+  const progressPct = Math.round((answeredCount / session.questions.length) * 100);
+  const immediateStreak =
+    session.activity.feedbackPolicy === "IMMEDIATE"
+      ? computeAnswerStreak(
+          session.questions.map((q) => q.id),
+          immediateFeedback,
+        )
+      : null;
 
   return (
     <div className="space-y-5">
@@ -506,10 +520,36 @@ export function StudentActivityPage() {
             </span>
           ) : null}
 
+          {immediateStreak && immediateStreak.currentStreak >= 2 ? (
+            <span
+              key={immediateStreak.currentStreak}
+              className="animate-chamber-pop inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900"
+            >
+              <Flame className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+              {immediateStreak.currentStreak} seguidas!
+            </span>
+          ) : null}
+
           <span className="rounded-full bg-slate-200 px-3 py-1 text-xs font-semibold text-slate-800">
             {answeredCount}/{session.questions.length} respondida(s)
           </span>
         </div>
+      </div>
+
+      <div
+        role="progressbar"
+        aria-label="Progresso da atividade"
+        aria-valuemin={0}
+        aria-valuemax={session.questions.length}
+        aria-valuenow={answeredCount}
+        className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200"
+      >
+        <div
+          className={`h-full rounded-full transition-all duration-300 ${
+            progressPct === 100 ? "bg-emerald-500" : "bg-amber-500"
+          }`}
+          style={{ width: `${progressPct}%` }}
+        />
       </div>
 
       {/* Status de salvamento */}

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
@@ -799,6 +799,188 @@ describe("Fluxos E2E do Estudante", () => {
     await waitFor(() => {
       expect(screen.getByText("10,00")).toBeTruthy();
       expect(window.localStorage.getItem("sala_do_templo_review_flags:att-ux")).toBeNull();
+    });
+  });
+
+  it("exibe banner comemorativo de subida de nível/conquista, combo na revisão e nó visual na trilha", async () => {
+    window.localStorage.setItem("sala_do_templo_session_token", "student-token");
+    window.localStorage.setItem(
+      `sala_do_templo_gamification_seen:${STUDENT_USER.id}`,
+      JSON.stringify({ level: 1, unlockedIds: ["first_step"] }),
+    );
+
+    mockRpcCall.mockImplementation(async (fnName: string, params?: Record<string, unknown>) => {
+      if (fnName === "auth_me") return { user: STUDENT_USER };
+      if (fnName === "student_get_dashboard") {
+        return {
+          enrolledAxes: [
+            {
+              id: "ax-1",
+              code: "LOG-01",
+              name: "Lógica",
+              description: null,
+              passingGrade: 7,
+              enrolledAt: "2026-12-01T00:00:00Z",
+              average: 8.5,
+              isPassing: true,
+              totalGradedActivities: 1,
+              completedGradedActivities: 1,
+              pendingCount: 0,
+              answeredQuestionsCount: 4,
+              topicMasteryPct: 80,
+            },
+          ],
+          availableAxes: [],
+          pendingActivities: [],
+          gamification: {
+            totalXp: 240,
+            level: 2,
+            currentStreak: 3,
+            bestStreak: 3,
+            studiedToday: true,
+            lastStudyAt: "2026-12-06T12:00:00Z",
+            completedAttempts: 1,
+            completedReviews: 1,
+            totalCorrectAnswers: 10,
+          },
+        };
+      }
+      if (fnName === "student_get_axis_detail") {
+        return {
+          axis: {
+            id: "ax-1",
+            code: "LOG-01",
+            name: "Lógica",
+            description: null,
+            passingGrade: 7,
+            average: 8.5,
+            isPassing: true,
+          },
+          showInRanking: false,
+          weakQuestionsCount: 2,
+          topicProgress: [
+            {
+              topicId: "top-1",
+              parentTopicId: null,
+              code: "1",
+              name: "Variáveis",
+              orderIndex: 0,
+              officialTotal: 5,
+              officialCorrect: 4,
+              officialAccuracyPct: 80,
+              reviewTotal: 1,
+              reviewCorrect: 1,
+            },
+            {
+              topicId: "top-2",
+              parentTopicId: "top-1",
+              code: "1.1",
+              name: "Constantes",
+              orderIndex: 1,
+              officialTotal: 0,
+              officialCorrect: 0,
+              officialAccuracyPct: null,
+              reviewTotal: 0,
+              reviewCorrect: 0,
+            },
+          ],
+          activities: [],
+        };
+      }
+      if (fnName === "student_get_axis_ranking") {
+        return { showInRanking: false, weekly: [], allTime: [] };
+      }
+      if (fnName === "student_start_review_session") {
+        return {
+          session: {
+            id: "rev-combo",
+            axisId: "ax-1",
+            status: "IN_PROGRESS",
+            questionCount: 2,
+            startedAt: "2026-12-06T12:00:00Z",
+          },
+          questions: [
+            {
+              id: "rq-1",
+              type: "TRUE_FALSE",
+              promptMarkdown: "Primeira revisão",
+              imageUrl: null,
+              topicNames: ["Variáveis"],
+              options: [{ id: "o-1t", text: "Verdadeiro" }],
+            },
+            {
+              id: "rq-2",
+              type: "TRUE_FALSE",
+              promptMarkdown: "Segunda revisão",
+              imageUrl: null,
+              topicNames: ["Variáveis"],
+              options: [{ id: "o-2t", text: "Verdadeiro" }],
+            },
+          ],
+        };
+      }
+      if (fnName === "student_answer_review_question") {
+        const isSecond = params?.p_question_id === "rq-2";
+        return {
+          ok: true,
+          questionId: params?.p_question_id,
+          selectedOptionId: params?.p_selected_option_id,
+          isCorrect: true,
+          correctOptionId: params?.p_selected_option_id,
+          explanationMarkdown: null,
+          answeredCount: isSecond ? 2 : 1,
+          questionCount: 2,
+          sessionCompleted: isSecond,
+          correctCount: isSecond ? 2 : 1,
+          xpEarned: isSecond ? 35 : 0,
+        };
+      }
+      throw new Error(`RPC inesperada: ${fnName}`);
+    });
+
+    renderStudentApp(["/aluno"]);
+
+    await waitFor(() => {
+      const banner = screen.getByRole("status");
+      expect(within(banner).getByText(/Você alcançou o Nível 2 · Aprendiz/i)).toBeTruthy();
+      expect(within(banner).getByText(/Ritmo Firme/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Entendi/i }));
+    await waitFor(() => {
+      expect(screen.queryByText(/Você alcançou o Nível 2/i)).toBeNull();
+    });
+
+    fireEvent.click(screen.getByText("Lógica"));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Tópico dominado")).toBeTruthy();
+      expect(screen.getByLabelText("Tópico sem tentativas")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("link", { name: /Revisão rápida/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("progressbar", { name: /Progresso da revisão/i })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Verdadeiro" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Próxima questão/i })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Próxima questão/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Segunda revisão")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Verdadeiro" }));
+    await waitFor(() => {
+      expect(screen.getByText(/2 seguidas!/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Ver resumo final/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Melhor combo/i)).toBeTruthy();
+      expect(screen.getByText("+35 XP")).toBeTruthy();
     });
   });
 });

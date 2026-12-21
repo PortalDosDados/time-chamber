@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   XP_PER_LEVEL,
+  computeAnswerStreak,
   formatRelativeStudyDate,
   getLevelInfo,
   getUnlockedBadges,
@@ -73,5 +74,35 @@ describe("Gamificação — níveis, XP, conquistas e datas em BRT", () => {
     expect(formatRelativeStudyDate("2026-12-06T22:00:00Z", ref)).toBe("Hoje");
     expect(formatRelativeStudyDate("2026-12-05T14:00:00Z", ref)).toBe("Ontem");
     expect(formatRelativeStudyDate("2026-12-01T14:00:00Z", ref)).toBe("01/12/2026");
+  });
+
+  it("calcula combo atual e melhor combo de acertos seguidos", () => {
+    expect(computeAnswerStreak(["q1", "q2", "q3"], {})).toEqual({
+      currentStreak: 0,
+      bestStreak: 0,
+    });
+
+    expect(
+      computeAnswerStreak(["q1", "q2", "q3", "q4", "q5"], {
+        q1: { isCorrect: true },
+        q2: { isCorrect: true },
+        q3: { isCorrect: false },
+        q4: { isCorrect: true },
+      }),
+    ).toEqual({
+      currentStreak: 1,
+      bestStreak: 2,
+    });
+
+    expect(
+      computeAnswerStreak(["q1", "q2", "q3"], {
+        q1: { isCorrect: true },
+        q2: { isCorrect: true },
+        q3: { isCorrect: true },
+      }),
+    ).toEqual({
+      currentStreak: 3,
+      bestStreak: 3,
+    });
   });
 });

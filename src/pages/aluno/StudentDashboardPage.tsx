@@ -7,23 +7,68 @@ import {
   Flame,
   PlusCircle,
   Sparkles,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Banner } from "@/components/Banner";
+import { CelebrationBurst } from "@/components/CelebrationBurst";
 import { EmptyState, LoadingState } from "@/components/LoadingState";
+import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { getLevelInfo, getUnlockedBadges } from "@/lib/gamification";
 import { rpcCall } from "@/lib/supabase";
 import type { StudentDashboardResponse } from "@/types/domain";
 
+const GAMIFICATION_SEEN_PREFIX = "sala_do_templo_gamification_seen:";
+
+interface SeenGamificationState {
+  level: number;
+  unlockedIds: string[];
+}
+
+function getSeenKey(userId: string): string {
+  return `${GAMIFICATION_SEEN_PREFIX}${userId}`;
+}
+
+function readSeenGamification(userId: string): SeenGamificationState | null {
+  try {
+    const raw = window.localStorage.getItem(getSeenKey(userId));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const record = parsed as Partial<SeenGamificationState>;
+    if (typeof record.level !== "number" || !Array.isArray(record.unlockedIds)) return null;
+    return {
+      level: record.level,
+      unlockedIds: record.unlockedIds.filter((id): id is string => typeof id === "string"),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeSeenGamification(userId: string, state: SeenGamificationState): void {
+  try {
+    window.localStorage.setItem(getSeenKey(userId), JSON.stringify(state));
+  } catch {
+    // Ignora falhas de acesso/quota ao localStorage.
+  }
+}
+
 export function StudentDashboardPage() {
+  const { user } = useAuth();
   const { showToast } = useToast();
 
   const [data, setData] = useState<StudentDashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [celebration, setCelebration] = useState<{
+    newLevel: number | null;
+    newLevelTitle: string | null;
+    newBadges: string[];
+  } | null>(null);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -41,6 +86,45 @@ export function StudentDashboardPage() {
   useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
+
+  useEffect(() => {
+    if (!user?.id || !data?.gamification) return;
+    const levelInfo = getLevelInfo(data.gamification.totalXp);
+    const unlockedBadges = getUnlockedBadges(data.gamification).filter((b) => b.unlocked);
+    const currentState: SeenGamificationState = {
+      level: levelInfo.level,
+      unlockedIds: unlockedBadges.map((b) => b.id),
+    };
+
+    const prev = readSeenGamification(user.id);
+    if (!prev) {
+      writeSeenGamification(user.id, currentState);
+      return;
+    }
+
+    const leveledUp = levelInfo.level > prev.level;
+    const prevSet = new Set(prev.unlockedIds);
+    const freshBadges = unlockedBadges.filter((b) => !prevSet.has(b.id)).map((b) => b.label);
+
+    if (leveledUp || freshBadges.length > 0) {
+      setCelebration({
+        newLevel: leveledUp ? levelInfo.level : null,
+        newLevelTitle: leveledUp ? levelInfo.title : null,
+        newBadges: freshBadges,
+      });
+    }
+  }, [data?.gamification, user?.id]);
+
+  const handleDismissCelebration = () => {
+    if (user?.id && data?.gamification) {
+      const levelInfo = getLevelInfo(data.gamification.totalXp);
+      const unlockedIds = getUnlockedBadges(data.gamification)
+        .filter((b) => b.unlocked)
+        .map((b) => b.id);
+      writeSeenGamification(user.id, { level: levelInfo.level, unlockedIds });
+    }
+    setCelebration(null);
+  };
 
   const handleEnroll = async (axisId: string, axisName: string) => {
     setEnrollingId(axisId);
@@ -80,6 +164,40 @@ export function StudentDashboardPage() {
           Estude nos eixos em que você está inscrito ou explore novos temas publicados abaixo.
         </p>
       </div>
+
+      {celebration ? (
+        <section
+          role="status"
+          aria-live="polite"
+          className="animate-chamber-pop relative overflow-hidden rounded-2xl border border-amber-300 bg-amber-50 p-5 shadow-xs"
+        >
+          <CelebrationBurst />
+          <div className="relative z-10 flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <p className="inline-flex items-center gap-1.5 text-sm font-bold text-amber-950">
+                <Sparkles className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                {celebration.newLevel
+                  ? `Parabéns! Você alcançou o Nível ${celebration.newLevel} · ${celebration.newLevelTitle}`
+                  : "Nova conquista desbloqueada!"}
+              </p>
+              {celebration.newBadges.length > 0 ? (
+                <p className="text-xs text-amber-900">
+                  Conquista(s):{" "}
+                  <span className="font-semibold">{celebration.newBadges.join(", ")}</span>
+                </p>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={handleDismissCelebration}
+              className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              Entendi
+            </button>
+          </div>
+        </section>
+      ) : null}
 
       {gamification && levelInfo ? (
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">

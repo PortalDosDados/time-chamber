@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Flag,
+  Flame,
   RotateCcw,
   Sparkles,
   XCircle,
@@ -10,9 +11,11 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Banner } from "@/components/Banner";
+import { CelebrationBurst } from "@/components/CelebrationBurst";
 import { LoadingState } from "@/components/LoadingState";
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { useToast } from "@/contexts/ToastContext";
+import { computeAnswerStreak } from "@/lib/gamification";
 import { rpcCall } from "@/lib/supabase";
 import type {
   StudentAnswerReviewResponse,
@@ -156,51 +159,65 @@ export function StudentReviewPage() {
       summary.answeredCount > 0
         ? Math.round((summary.correctCount / summary.answeredCount) * 100)
         : 0;
+    const summaryStreak = computeAnswerStreak(
+      sessionData.questions.map((q) => q.id),
+      feedbackByQuestion,
+    );
 
     return (
       <div className="mx-auto max-w-2xl space-y-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
-            <Sparkles className="h-6 w-6" aria-hidden="true" />
-          </div>
-          <h1 className="mt-3 text-2xl font-bold text-slate-900">Revisão Guiada Concluída!</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Essa prática reforça seus pontos críticos sem alterar suas notas oficiais.
-          </p>
+        <div className="animate-chamber-pop relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs">
+          {accuracy >= 50 ? <CelebrationBurst /> : null}
+          <div className="relative z-10">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+              <Sparkles className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <h1 className="mt-3 text-2xl font-bold text-slate-900">Revisão Guiada Concluída!</h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Essa prática reforça seus pontos críticos sem alterar suas notas oficiais.
+            </p>
 
-          <div className="mt-6 grid grid-cols-3 gap-3 text-left">
-            <div className="rounded-xl bg-slate-50 p-3.5">
-              <p className="text-xs text-slate-500">Acertos</p>
-              <p className="text-xl font-bold text-slate-900">
-                {summary.correctCount}/{summary.answeredCount}
-              </p>
+            <div className="mt-6 grid grid-cols-2 gap-3 text-left sm:grid-cols-4">
+              <div className="rounded-xl bg-slate-50 p-3.5">
+                <p className="text-xs text-slate-500">Acertos</p>
+                <p className="text-xl font-bold text-slate-900">
+                  {summary.correctCount}/{summary.answeredCount}
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3.5">
+                <p className="text-xs text-slate-500">Aproveitamento</p>
+                <p className="text-xl font-bold text-emerald-700">{accuracy}%</p>
+              </div>
+              <div className="rounded-xl bg-amber-50 p-3.5">
+                <p className="text-xs text-amber-800">Melhor combo</p>
+                <p className="inline-flex items-center gap-1 text-xl font-bold text-amber-700">
+                  <Flame className="h-4 w-4" aria-hidden="true" />
+                  {summaryStreak.bestStreak}
+                </p>
+              </div>
+              <div className="rounded-xl bg-amber-50 p-3.5">
+                <p className="text-xs text-amber-800">XP ganho</p>
+                <p className="text-xl font-bold text-amber-700">+{summary.xpEarned} XP</p>
+              </div>
             </div>
-            <div className="rounded-xl bg-slate-50 p-3.5">
-              <p className="text-xs text-slate-500">Aproveitamento</p>
-              <p className="text-xl font-bold text-emerald-700">{accuracy}%</p>
-            </div>
-            <div className="rounded-xl bg-amber-50 p-3.5">
-              <p className="text-xs text-amber-800">XP ganho</p>
-              <p className="text-xl font-bold text-amber-700">+{summary.xpEarned} XP</p>
-            </div>
-          </div>
 
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => void startSession()}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
-            >
-              <RotateCcw className="h-4 w-4 text-amber-400" aria-hidden="true" />
-              Nova revisão
-            </button>
-            <Link
-              to={`/aluno/eixos/${axisId}`}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              Voltar para o eixo
-            </Link>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => void startSession()}
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+              >
+                <RotateCcw className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                Nova revisão
+              </button>
+              <Link
+                to={`/aluno/eixos/${axisId}`}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                Voltar para o eixo
+              </Link>
+            </div>
           </div>
         </div>
       </div>
@@ -211,6 +228,11 @@ export function StudentReviewPage() {
   const currentQuestion = questions[currentIdx];
   const currentFeedback = currentQuestion ? feedbackByQuestion[currentQuestion.id] : undefined;
   const answeredTotal = Object.keys(feedbackByQuestion).length;
+  const progressPct = Math.round((answeredTotal / questions.length) * 100);
+  const streak = computeAnswerStreak(
+    questions.map((q) => q.id),
+    feedbackByQuestion,
+  );
   const isLastQuestion = currentIdx === questions.length - 1;
 
   if (!currentQuestion) {
@@ -230,7 +252,16 @@ export function StudentReviewPage() {
           </Link>
           <h1 className="text-xl font-bold text-slate-900">Revisão Guiada de Pontos Fracos</h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {streak.currentStreak >= 2 ? (
+            <span
+              key={streak.currentStreak}
+              className="animate-chamber-pop inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900"
+            >
+              <Flame className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+              {streak.currentStreak} seguidas!
+            </span>
+          ) : null}
           <span className="rounded-full bg-slate-200 px-3 py-1 text-xs font-semibold text-slate-800">
             Questão {currentIdx + 1} de {questions.length}
           </span>
@@ -246,10 +277,19 @@ export function StudentReviewPage() {
         </div>
       </div>
 
-      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+      <div
+        role="progressbar"
+        aria-label="Progresso da revisão"
+        aria-valuemin={0}
+        aria-valuemax={questions.length}
+        aria-valuenow={answeredTotal}
+        className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200"
+      >
         <div
-          className="h-full rounded-full bg-amber-500 transition-all"
-          style={{ width: `${Math.round(((currentIdx + 1) / questions.length) * 100)}%` }}
+          className={`h-full rounded-full transition-all duration-300 ${
+            progressPct === 100 ? "bg-emerald-500" : "bg-amber-500"
+          }`}
+          style={{ width: `${progressPct}%` }}
         />
       </div>
 
