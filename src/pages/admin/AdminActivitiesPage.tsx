@@ -1,4 +1,6 @@
 import {
+  ArrowDown,
+  ArrowUp,
   ClipboardCheck,
   Copy,
   Eye,
@@ -8,6 +10,7 @@ import {
   Search,
   Shuffle,
   Trash2,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Banner } from "@/components/Banner";
@@ -140,6 +143,23 @@ export function AdminActivitiesPage() {
       message: `${picked.length} questão(ões) sorteada(s) e adicionada(s).`,
     });
   };
+
+  const moveQuestion = (fromIdx: number, toIdx: number) => {
+    setSelectedQuestionIds((prev) => {
+      if (toIdx < 0 || toIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      if (!moved) return prev;
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+  };
+
+  const questionById = useMemo(() => {
+    const map = new Map<string, AdminQuestionDto>();
+    questions.forEach((q) => map.set(q.id, q));
+    return map;
+  }, [questions]);
 
   useEffect(() => {
     if (selectedAxisId) {
@@ -610,6 +630,74 @@ export function AdminActivitiesPage() {
                     })
                   )}
                 </div>
+
+                {selectedQuestionIds.length > 0 ? (
+                  <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/40 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-amber-950">
+                        Ordem das questões selecionadas ({selectedQuestionIds.length})
+                      </p>
+                      {shuffleQuestions ? (
+                        <span className="text-[11px] text-amber-800">
+                          Como &quot;Embaralhar questões&quot; está ativo, esta ordem será
+                          embaralhada a cada tentativa.
+                        </span>
+                      ) : null}
+                    </div>
+                    <ol className="max-h-48 space-y-1.5 overflow-y-auto">
+                      {selectedQuestionIds.map((qId, idx) => {
+                        const q = questionById.get(qId);
+                        if (!q) return null;
+                        return (
+                          <li
+                            key={qId}
+                            className="flex items-center gap-2 rounded-lg border border-amber-200/80 bg-white px-2.5 py-1.5 text-xs"
+                          >
+                            <span className="w-6 shrink-0 font-mono font-bold text-amber-700">
+                              #{idx + 1}
+                            </span>
+                            <span className="line-clamp-1 min-w-0 flex-1 text-slate-800">
+                              {q.promptMarkdown}
+                            </span>
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveQuestion(idx, idx - 1)}
+                                aria-label={`Mover questão ${idx + 1} para cima`}
+                                title="Mover para cima"
+                                className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === selectedQuestionIds.length - 1}
+                                onClick={() => moveQuestion(idx, idx + 1)}
+                                aria-label={`Mover questão ${idx + 1} para baixo`}
+                                title="Mover para baixo"
+                                className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedQuestionIds((prev) => prev.filter((id) => id !== qId))
+                                }
+                                aria-label={`Remover questão ${idx + 1}`}
+                                title="Remover da atividade"
+                                className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              >
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </div>
+                ) : null}
               </>
             )}
           </div>

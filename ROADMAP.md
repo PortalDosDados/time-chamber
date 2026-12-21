@@ -5,7 +5,7 @@ Registro centralizado da evolução do projeto: etapas concluídas, estado atual
 ## Estado Atual
 
 - **Branch principal:** `main`
-- **Último commit registrado:** `4dfeb83` (`fix(aluno): alinha nos da trilha visual, evita quebra em ofensiva e atualiza ROADMAP`)
+- **Último commit registrado:** `d1d73fd` (`chore: atualiza SHAs do CI, configura manualChunks e atualiza docs/ROADMAP`)
 - **Produção (GitHub Pages):** `https://portaldosdados.github.io/time-chamber/`
 - **Backend:** Supabase (PostgreSQL, RPCs `SECURITY DEFINER`, RLS em todas as tabelas `public.*`, Storage para imagens de questões)
 - **Qualidade e Testes (última validação local):**
@@ -56,7 +56,11 @@ Registro centralizado da evolução do projeto: etapas concluídas, estado atual
 
 ### 7. Higiene e Estabilidade Técnica
 
-- (pendente de commit) Atualização dos SHAs das GitHub Actions em `.github/workflows/deploy.yml` (Node.js 22/24), configuração de `manualChunks` no `vite.config.ts` (`vendor-react`, `vendor-supabase`, `vendor-markdown`) e atualização de `.gemini/rules/00-overview.md` (`write-excel-file` e `@playwright/test`).
+- `d1d73fd` — Atualização dos SHAs das GitHub Actions em `.github/workflows/deploy.yml` (Node.js 22/24, zero warnings), configuração de `manualChunks` no `vite.config.ts` (`index-*.js` reduzido de `604,7 kB` para `322,2 kB`) e atualização de `.gemini/rules/00-overview.md` (`write-excel-file` e `@playwright/test`).
+
+### 8. Produtividade do Admin (Reordenação e Ações em Lote)
+
+- (pendente de commit) Reordenação manual de questões selecionadas em **Atividades** (`Mover para cima`, `Mover para baixo`, `Remover`, aproveitando `order_index` já suportado pelas RPCs) e ações em lote no **Banco de Questões** (seleção múltipla, selecionar visíveis, exportar JSON/CSV das selecionadas e exclusão em lote com confirmação).
 
 ---
 
@@ -64,8 +68,6 @@ Registro centralizado da evolução do projeto: etapas concluídas, estado atual
 
 ### Prioridade Média (Evoluções de Produto)
 
-- [ ] **Reordenação manual de questões em Atividades**: permitir ordenar questões selecionadas (ex.: subir/descer ou arrastar e soltar) antes de publicar.
-- [ ] **Ações em lote no Banco de Questões**: seleção múltipla para excluir, exportar ou vincular rapidamente a tópicos/atividades.
 - [ ] **Evolução do fluxo de revisão e diagnóstico**: atalhos diretos para criar atividades de reforço a partir de tópicos em amarelo/vermelho.
 
 ### Prioridade Normal (Testes e Cobertura)

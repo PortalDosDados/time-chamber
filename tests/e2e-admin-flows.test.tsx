@@ -830,4 +830,139 @@ describe("Fluxos E2E do Administrador", () => {
       expect(screen.getByText("Treino de Variáveis (cópia)")).toBeTruthy();
     });
   });
+
+  it("permite reordenar questões manualmente em Atividades e executar ações em lote em Questões", async () => {
+    window.localStorage.setItem("sala_do_templo_session_token", "admin-token");
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    const createObjectUrl = vi.fn(() => "blob:mock-bulk");
+    const revokeObjectUrl = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", { value: createObjectUrl, configurable: true });
+    Object.defineProperty(URL, "revokeObjectURL", { value: revokeObjectUrl, configurable: true });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    let questions = [
+      {
+        id: "q-1",
+        axisId: "ax-1",
+        type: "TRUE_FALSE" as const,
+        promptMarkdown: "Questão Alfa",
+        imageUrl: null,
+        explanationMarkdown: null,
+        createdAt: "2026-12-01T10:00:00Z",
+        topicIds: [],
+        options: [
+          { id: "o-1", text: "Verdadeiro", isCorrect: true, orderIndex: 1 },
+          { id: "o-2", text: "Falso", isCorrect: false, orderIndex: 2 },
+        ],
+      },
+      {
+        id: "q-2",
+        axisId: "ax-1",
+        type: "TRUE_FALSE" as const,
+        promptMarkdown: "Questão Beta",
+        imageUrl: null,
+        explanationMarkdown: null,
+        createdAt: "2026-12-01T10:05:00Z",
+        topicIds: [],
+        options: [
+          { id: "o-3", text: "Verdadeiro", isCorrect: true, orderIndex: 1 },
+          { id: "o-4", text: "Falso", isCorrect: false, orderIndex: 2 },
+        ],
+      },
+    ];
+
+    const savedActivityPayloads: Array<{ questionIds?: string[] }> = [];
+
+    mockRpcCall.mockImplementation(async (fnName: string, params?: Record<string, unknown>) => {
+      if (fnName === "auth_me") return { user: ADMIN_USER };
+      if (fnName === "admin_list_axes") {
+        return [
+          {
+            id: "ax-1",
+            code: "LOG-01",
+            name: "Lógica",
+            description: null,
+            passingGrade: 7,
+            published: true,
+          },
+        ];
+      }
+      if (fnName === "admin_get_axis_detail") {
+        return {
+          axis: {
+            id: "ax-1",
+            code: "LOG-01",
+            name: "Lógica",
+            description: null,
+            passingGrade: 7,
+            published: true,
+          },
+          topics: [],
+          students: [],
+        };
+      }
+      if (fnName === "admin_list_questions") return [...questions];
+      if (fnName === "admin_list_activities") return [];
+      if (fnName === "admin_upsert_activity") {
+        const payload = params?.p_payload as { questionIds?: string[] };
+        savedActivityPayloads.push(payload);
+        return { id: "act-new" };
+      }
+      if (fnName === "admin_delete_question") {
+        questions = questions.filter((q) => q.id !== params?.p_question_id);
+        return { ok: true };
+      }
+      throw new Error(`RPC inesperada: ${fnName}`);
+    });
+
+    renderAdminApp(["/admin/atividades"]);
+
+    await waitFor(() => {
+      expect(screen.getByText("Questão Alfa")).toBeTruthy();
+      expect(screen.getByText("Questão Beta")).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText(/Avaliação 01/i), {
+      target: { value: "Lista Ordenada" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Selecionar filtradas \(2\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Ordem das questões selecionadas \(2\)/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Mover questão 2 para cima" }));
+    fireEvent.click(screen.getByRole("button", { name: /Criar atividade/i }));
+
+    await waitFor(() => {
+      expect(savedActivityPayloads).toHaveLength(1);
+      expect(savedActivityPayloads[0]?.questionIds).toEqual(["q-2", "q-1"]);
+    });
+
+    // Navega para Banco de Questões e valida ações em lote
+    fireEvent.click(
+      within(screen.getByRole("navigation")).getByRole("link", { name: /Banco de Questões/i }),
+    );
+    await waitFor(() => {
+      expect(screen.getByText("Questão Alfa")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Selecionar visíveis \(2\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/2 questão\(ões\) selecionada\(s\)/i)).toBeTruthy();
+    });
+
+    const bulkExportBtn = screen.getAllByRole("button", { name: /Exportar JSON/i })[1]!;
+    fireEvent.click(bulkExportBtn);
+    expect(createObjectUrl).toHaveBeenCalledTimes(1);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Excluir selecionadas \(2\)/i }));
+    await waitFor(() => {
+      expect(mockRpcCall).toHaveBeenCalledWith("admin_delete_question", { p_question_id: "q-1" });
+      expect(mockRpcCall).toHaveBeenCalledWith("admin_delete_question", { p_question_id: "q-2" });
+      expect(screen.getByText(/Nenhuma questão neste eixo/i)).toBeTruthy();
+    });
+  });
 });

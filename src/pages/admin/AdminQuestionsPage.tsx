@@ -78,6 +78,8 @@ export function AdminQuestionsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [filterTopicId, setFilterTopicId] = useState("");
   const [filterType, setFilterType] = useState<"ALL" | QuestionType>("ALL");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
   useEffect(() => {
     rpcCall<KnowledgeAxisSummary[]>("admin_list_axes")
@@ -107,6 +109,7 @@ export function AdminQuestionsPage() {
   }, []);
 
   useEffect(() => {
+    setSelectedIds([]);
     if (selectedAxisId) {
       void loadAxisQuestions(selectedAxisId);
     } else {
@@ -277,35 +280,86 @@ export function AdminQuestionsPage() {
     formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const handleExportQuestions = (format: "json" | "csv") => {
-    if (filteredQuestions.length === 0) {
-      showToast({ type: "info", message: "Não há questões para exportar com o filtro atual." });
+  const handleExportQuestions = (format: "json" | "csv", onlySelected = false) => {
+    const targetQuestions = onlySelected
+      ? questions.filter((q) => selectedIds.includes(q.id))
+      : filteredQuestions;
+    if (targetQuestions.length === 0) {
+      showToast({
+        type: "info",
+        message: onlySelected
+          ? "Selecione pelo menos uma questão para exportar."
+          : "Não há questões para exportar com o filtro atual.",
+      });
       return;
     }
     const axisSlug = (axisDetail?.axis.code || axisDetail?.axis.name || "questoes")
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "");
-    const filename = `questoes-${axisSlug || "eixo"}.${format}`;
+    const suffix = onlySelected ? "-selecionadas" : "";
+    const filename = `questoes-${axisSlug || "eixo"}${suffix}.${format}`;
 
     if (format === "json") {
-      const content = serializeQuestionsJson(filteredQuestions, topicCodeById);
+      const content = serializeQuestionsJson(targetQuestions, topicCodeById);
       triggerTextDownload(content, filename, "application/json;charset=utf-8");
     } else {
-      const content = `\uFEFF${serializeQuestionsCsv(filteredQuestions, topicCodeById)}`;
+      const content = `\uFEFF${serializeQuestionsCsv(targetQuestions, topicCodeById)}`;
       triggerTextDownload(content, filename, "text/csv;charset=utf-8");
     }
 
     showToast({
       type: "success",
-      message: `${filteredQuestions.length} questão(ões) exportada(s) em ${format.toUpperCase()}.`,
+      message: `${targetQuestions.length} questão(ões) exportada(s) em ${format.toUpperCase()}.`,
     });
+  };
+
+  const toggleSelectQuestion = (questionId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(questionId) ? prev.filter((id) => id !== questionId) : [...prev, questionId],
+    );
+  };
+
+  const handleSelectVisible = () => {
+    const visibleIds = filteredQuestions.map((q) => q.id);
+    setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+  };
+
+  const handleBulkDelete = async () => {
+    if (!selectedAxisId || selectedIds.length === 0 || bulkDeleting) return;
+    if (!window.confirm(`Excluir ${selectedIds.length} questão(ões) selecionada(s) do banco?`)) {
+      return;
+    }
+    setBulkDeleting(true);
+    try {
+      const results = await Promise.allSettled(
+        selectedIds.map((id) => rpcCall("admin_delete_question", { p_question_id: id })),
+      );
+      const removed = results.filter((r) => r.status === "fulfilled").length;
+      const failed = results.length - removed;
+      setSelectedIds([]);
+      await loadAxisQuestions(selectedAxisId);
+      if (failed > 0) {
+        showToast({
+          type: "warning",
+          message: `${removed} questão(ões) removida(s); ${failed} não puderam ser excluídas.`,
+        });
+      } else {
+        showToast({
+          type: "success",
+          message: `${removed} questão(ões) removida(s) em lote.`,
+        });
+      }
+    } finally {
+      setBulkDeleting(false);
+    }
   };
 
   const handleDeleteQuestion = async (questionId: string) => {
     if (!selectedAxisId || !window.confirm("Excluir esta questão do banco?")) return;
     try {
       await rpcCall("admin_delete_question", { p_question_id: questionId });
+      setSelectedIds((prev) => prev.filter((id) => id !== questionId));
       await loadAxisQuestions(selectedAxisId);
       showToast({ type: "success", message: "Questão removida." });
     } catch (err) {
@@ -726,20 +780,73 @@ export function AdminQuestionsPage() {
               <span>
                 Exibindo {filteredQuestions.length} de {questions.length} questão(ões)
               </span>
-              {hasActiveFilters ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery("");
-                    setFilterTopicId("");
-                    setFilterType("ALL");
-                  }}
-                  className="font-semibold text-amber-700 hover:underline"
-                >
-                  Limpar filtros
-                </button>
-              ) : null}
+              <div className="flex flex-wrap items-center gap-3">
+                {filteredQuestions.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleSelectVisible}
+                    className="font-semibold text-slate-700 hover:underline"
+                  >
+                    Selecionar visíveis ({filteredQuestions.length})
+                  </button>
+                ) : null}
+                {hasActiveFilters ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setFilterTopicId("");
+                      setFilterType("ALL");
+                    }}
+                    className="font-semibold text-amber-700 hover:underline"
+                  >
+                    Limpar filtros
+                  </button>
+                ) : null}
+              </div>
             </div>
+
+            {selectedIds.length > 0 ? (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs">
+                <span className="font-semibold text-amber-950">
+                  {selectedIds.length} questão(ões) selecionada(s)
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleExportQuestions("json", true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Download className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                    Exportar JSON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportQuestions("csv", true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Download className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                    Exportar CSV
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkDeleting}
+                    onClick={() => void handleBulkDelete()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    {bulkDeleting ? "Excluindo..." : `Excluir selecionadas (${selectedIds.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds([])}
+                    className="rounded-lg px-2 py-1 font-medium text-slate-600 hover:bg-amber-100"
+                  >
+                    Limpar seleção
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
 
           {filteredQuestions.length === 0 ? (
@@ -750,84 +857,96 @@ export function AdminQuestionsPage() {
             />
           ) : (
             <div className="space-y-3">
-              {filteredQuestions.map((q) => (
-                <article
-                  key={q.id}
-                  className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="inline-block rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                          {q.type === "TRUE_FALSE" ? "Verdadeiro/Falso" : "Múltipla Escolha"}
-                        </span>
-                        {q.topicIds.map((topicId) => (
-                          <span
-                            key={topicId}
-                            className="inline-block rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800"
-                          >
-                            {topicMap.get(topicId) ?? "Tópico"}
+              {filteredQuestions.map((q) => {
+                const isSelected = selectedIds.includes(q.id);
+                return (
+                  <article
+                    key={q.id}
+                    className={`rounded-2xl border bg-white p-5 shadow-xs transition ${
+                      isSelected ? "border-amber-400 ring-1 ring-amber-200" : "border-slate-200"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectQuestion(q.id)}
+                        aria-label="Selecionar questão"
+                        className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 text-amber-600"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-block rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                            {q.type === "TRUE_FALSE" ? "Verdadeiro/Falso" : "Múltipla Escolha"}
                           </span>
-                        ))}
+                          {q.topicIds.map((topicId) => (
+                            <span
+                              key={topicId}
+                              className="inline-block rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800"
+                            >
+                              {topicMap.get(topicId) ?? "Tópico"}
+                            </span>
+                          ))}
+                        </div>
+                        <div className="mt-2">
+                          <MarkdownContent content={q.promptMarkdown} />
+                        </div>
+                        {q.imageUrl ? (
+                          <img
+                            src={q.imageUrl}
+                            alt="Ilustração da questão"
+                            className="mt-2 max-h-56 rounded-xl border border-slate-200 object-contain"
+                          />
+                        ) : null}
+                        <ul className="mt-3 space-y-1 text-sm">
+                          {q.options.map((o) => (
+                            <li
+                              key={o.id}
+                              className={`rounded-lg px-2.5 py-1 ${
+                                o.isCorrect
+                                  ? "bg-emerald-50 font-semibold text-emerald-800"
+                                  : "text-slate-600"
+                              }`}
+                            >
+                              {o.isCorrect ? "✓ " : "• "}
+                              {o.text}
+                            </li>
+                          ))}
+                        </ul>
                       </div>
-                      <div className="mt-2">
-                        <MarkdownContent content={q.promptMarkdown} />
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicateQuestion(q)}
+                          aria-label="Duplicar questão"
+                          title="Duplicar questão"
+                          className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-amber-700"
+                        >
+                          <Copy className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleEditQuestion(q)}
+                          aria-label="Editar questão"
+                          title="Editar questão"
+                          className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                        >
+                          <Pencil className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteQuestion(q.id)}
+                          aria-label="Excluir questão"
+                          title="Excluir questão"
+                          className="rounded-lg p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
                       </div>
-                      {q.imageUrl ? (
-                        <img
-                          src={q.imageUrl}
-                          alt="Ilustração da questão"
-                          className="mt-2 max-h-56 rounded-xl border border-slate-200 object-contain"
-                        />
-                      ) : null}
-                      <ul className="mt-3 space-y-1 text-sm">
-                        {q.options.map((o) => (
-                          <li
-                            key={o.id}
-                            className={`rounded-lg px-2.5 py-1 ${
-                              o.isCorrect
-                                ? "bg-emerald-50 font-semibold text-emerald-800"
-                                : "text-slate-600"
-                            }`}
-                          >
-                            {o.isCorrect ? "✓ " : "• "}
-                            {o.text}
-                          </li>
-                        ))}
-                      </ul>
                     </div>
-                    <div className="flex gap-1">
-                      <button
-                        type="button"
-                        onClick={() => handleDuplicateQuestion(q)}
-                        aria-label="Duplicar questão"
-                        title="Duplicar questão"
-                        className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-amber-700"
-                      >
-                        <Copy className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleEditQuestion(q)}
-                        aria-label="Editar questão"
-                        title="Editar questão"
-                        className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
-                      >
-                        <Pencil className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteQuestion(q.id)}
-                        aria-label="Excluir questão"
-                        title="Excluir questão"
-                        className="rounded-lg p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           )}
         </div>
