@@ -7,11 +7,11 @@ import {
   Plus,
   Users,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Banner } from "@/components/Banner";
 import { LoadingState } from "@/components/LoadingState";
-import { rpcCall } from "@/lib/supabase";
+import { formatRpcErrorMessage, rpcCall } from "@/lib/supabase";
 import type { AdminDashboardResponse } from "@/types/domain";
 
 export function AdminDashboardPage() {
@@ -19,21 +19,40 @@ export function AdminDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    rpcCall<AdminDashboardResponse>("admin_get_dashboard")
-      .then(setData)
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : "Erro ao carregar painel.");
-      })
-      .finally(() => setLoading(false));
+  const loadDashboard = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await rpcCall<AdminDashboardResponse>("admin_get_dashboard");
+      setData(response);
+    } catch (err) {
+      setError(formatRpcErrorMessage(err, "Erro ao carregar painel."));
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadDashboard();
+  }, [loadDashboard]);
 
   if (loading) {
     return <LoadingState message="Carregando visão geral..." />;
   }
 
   if (error || !data) {
-    return <Banner variant="error" message={error ?? "Erro ao carregar painel."} />;
+    return (
+      <div className="space-y-3">
+        <Banner variant="error" message={error ?? "Erro ao carregar painel."} />
+        <button
+          type="button"
+          onClick={() => void loadDashboard()}
+          className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+        >
+          Tentar novamente
+        </button>
+      </div>
+    );
   }
 
   const cards = [
@@ -153,15 +172,23 @@ export function AdminDashboardPage() {
                     {topic.axisName} · {topic.correctAnswers}/{topic.totalAnswers} acertos
                   </p>
                 </div>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                    topic.accuracyPct < 50
-                      ? "bg-rose-100 text-rose-800"
-                      : "bg-amber-100 text-amber-800"
-                  }`}
-                >
-                  {topic.accuracyPct}%
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                      topic.accuracyPct < 50
+                        ? "bg-rose-100 text-rose-800"
+                        : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {topic.accuracyPct}%
+                  </span>
+                  <Link
+                    to={`/admin/atividades?axisId=${encodeURIComponent(topic.axisId)}&topicId=${encodeURIComponent(topic.topicId)}&mode=PRACTICE`}
+                    className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                  >
+                    Criar atividade de reforço
+                  </Link>
+                </div>
               </div>
             ))}
           </div>

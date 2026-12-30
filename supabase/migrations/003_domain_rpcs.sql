@@ -160,7 +160,12 @@ BEGIN
   FROM public.review_sessions rs
   LEFT JOIN public.review_answers ra ON ra.session_id = rs.id
   WHERE rs.user_id = p_user_id
-    AND rs.status = 'COMPLETED';
+    AND rs.status = 'COMPLETED'
+    AND EXISTS (
+      SELECT 1
+      FROM public.review_answers ra2
+      WHERE ra2.session_id = rs.id
+    );
 
   v_total_xp :=
     (COALESCE(v_completed_attempts, 0) * 25) +
@@ -184,6 +189,11 @@ BEGIN
     WHERE rs.user_id = p_user_id
       AND rs.status = 'COMPLETED'
       AND rs.completed_at IS NOT NULL
+      AND EXISTS (
+        SELECT 1
+        FROM public.review_answers ra
+        WHERE ra.session_id = rs.id
+      )
   ),
   numbered AS (
     SELECT
@@ -222,10 +232,15 @@ BEGIN
     WHERE user_id = p_user_id
       AND status = 'SUBMITTED'
     UNION ALL
-    SELECT MAX(completed_at) AS ts
-    FROM public.review_sessions
-    WHERE user_id = p_user_id
-      AND status = 'COMPLETED'
+    SELECT MAX(rs.completed_at) AS ts
+    FROM public.review_sessions rs
+    WHERE rs.user_id = p_user_id
+      AND rs.status = 'COMPLETED'
+      AND EXISTS (
+        SELECT 1
+        FROM public.review_answers ra
+        WHERE ra.session_id = rs.id
+      )
   ) t;
 
   RETURN jsonb_build_object(
@@ -283,7 +298,12 @@ BEGIN
   WHERE rs.user_id = p_user_id
     AND rs.axis_id = p_axis_id
     AND rs.status = 'COMPLETED'
-    AND (p_since IS NULL OR rs.completed_at >= p_since);
+    AND (p_since IS NULL OR rs.completed_at >= p_since)
+    AND EXISTS (
+      SELECT 1
+      FROM public.review_answers ra2
+      WHERE ra2.session_id = rs.id
+    );
 
   RETURN
     (COALESCE(v_completed_attempts, 0) * 25) +
@@ -295,8 +315,69 @@ BEGIN
 END;
 $fn$;
 
+CREATE OR REPLACE FUNCTION public.private_get_attempt_immediate_feedback(p_attempt_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $fn$
+DECLARE
+  v_mode public.activity_mode;
+  v_feedback_policy public.feedback_policy;
+  v_feedback JSONB;
+BEGIN
+  IF p_attempt_id IS NULL THEN
+    RETURN '{}'::JSONB;
+  END IF;
+
+  SELECT act.mode, act.feedback_policy
+  INTO v_mode, v_feedback_policy
+  FROM public.attempts atp
+  JOIN public.activities act ON act.id = atp.activity_id
+  WHERE atp.id = p_attempt_id;
+
+  IF NOT FOUND OR v_mode <> 'PRACTICE' OR v_feedback_policy <> 'IMMEDIATE' THEN
+    RETURN '{}'::JSONB;
+  END IF;
+
+  SELECT COALESCE(
+    jsonb_object_agg(
+      aa.question_id::TEXT,
+      jsonb_build_object(
+        'isCorrect', COALESCE(
+          (
+            SELECT qo.is_correct
+            FROM public.question_options qo
+            WHERE qo.id = aa.selected_option_id
+              AND qo.question_id = aa.question_id
+          ),
+          FALSE
+        ),
+        'correctOptionId', (
+          SELECT qo.id
+          FROM public.question_options qo
+          WHERE qo.question_id = aa.question_id
+            AND qo.is_correct = TRUE
+          LIMIT 1
+        ),
+        'explanationMarkdown', q.explanation_markdown
+      )
+    ),
+    '{}'::JSONB
+  )
+  INTO v_feedback
+  FROM public.attempt_answers aa
+  JOIN public.questions q ON q.id = aa.question_id
+  WHERE aa.attempt_id = p_attempt_id
+    AND aa.selected_option_id IS NOT NULL;
+
+  RETURN COALESCE(v_feedback, '{}'::JSONB);
+END;
+$fn$;
+
 REVOKE ALL ON FUNCTION public.private_compute_student_gamification(UUID) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.private_compute_axis_xp(UUID, UUID, TIMESTAMPTZ) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.private_get_attempt_immediate_feedback(UUID) FROM PUBLIC;
 
 -- =============================================================================
 -- RPCs DO ESTUDANTE
@@ -342,6 +423,11 @@ BEGIN
         WHERE act.published = TRUE
           AND (act.starts_at IS NULL OR now() >= act.starts_at)
           AND (act.ends_at IS NULL OR now() <= act.ends_at)
+          AND EXISTS (
+            SELECT 1
+            FROM public.activity_questions aq
+            WHERE aq.activity_id = act.id
+          )
           AND NOT EXISTS (
             SELECT 1
             FROM public.attempts atp
@@ -451,6 +537,11 @@ BEGIN
     AND public.student_can_access_axis(v_user.id, act.axis_id) = TRUE
     AND (act.starts_at IS NULL OR now() >= act.starts_at)
     AND (act.ends_at IS NULL OR now() <= act.ends_at)
+    AND EXISTS (
+      SELECT 1
+      FROM public.activity_questions aq
+      WHERE aq.activity_id = act.id
+    )
     AND NOT EXISTS (
       SELECT 1
       FROM public.attempts atp
@@ -750,6 +841,7 @@ DECLARE
   v_next_number INT;
   v_questions_payload JSONB;
   v_saved_answers JSONB;
+  v_immediate_feedback JSONB := '{}'::JSONB;
 BEGIN
   v_user := public.private_require_student(p_token);
 
@@ -889,6 +981,10 @@ BEGIN
   WHERE aa.attempt_id = v_attempt.id
     AND aa.selected_option_id IS NOT NULL;
 
+  IF v_activity.mode = 'PRACTICE' AND v_activity.feedback_policy = 'IMMEDIATE' THEN
+    v_immediate_feedback := public.private_get_attempt_immediate_feedback(v_attempt.id);
+  END IF;
+
   RETURN jsonb_build_object(
     'attempt', jsonb_build_object(
       'id', v_attempt.id,
@@ -907,7 +1003,8 @@ BEGIN
       'endsAt', v_activity.ends_at
     ),
     'questions', v_questions_payload,
-    'answers', v_saved_answers
+    'answers', v_saved_answers,
+    'immediateFeedback', v_immediate_feedback
   );
 END;
 $fn$;
@@ -955,6 +1052,10 @@ BEGIN
   INTO v_activity
   FROM public.activities
   WHERE id = v_attempt.activity_id;
+
+  IF v_activity.ends_at IS NOT NULL AND now() > v_activity.ends_at THEN
+    RAISE EXCEPTION 'ACTIVITY_CLOSED: O prazo desta atividade já foi encerrado.';
+  END IF;
 
   IF NOT (v_attempt.question_order @> jsonb_build_array(p_question_id::TEXT)) THEN
     RAISE EXCEPTION 'VALIDATION_ERROR: Questão não pertence a esta tentativa.';
@@ -1029,6 +1130,7 @@ DECLARE
   v_total_count INT;
   v_correct_count INT;
   v_score NUMERIC(4,2);
+  v_passing_grade NUMERIC(4,2) := 7.00;
   v_show_feedback BOOLEAN;
   v_review JSONB := NULL;
 BEGIN
@@ -1049,6 +1151,11 @@ BEGIN
   INTO v_activity
   FROM public.activities
   WHERE id = v_attempt.activity_id;
+
+  SELECT COALESCE(ka.passing_grade, 7.00)
+  INTO v_passing_grade
+  FROM public.knowledge_axes ka
+  WHERE ka.id = v_activity.axis_id;
 
   IF v_attempt.status = 'IN_PROGRESS' THEN
     INSERT INTO public.attempt_answers (attempt_id, question_id, selected_option_id, is_correct)
@@ -1159,6 +1266,9 @@ BEGIN
       'score', v_score,
       'submittedAt', v_attempt.submitted_at
     ),
+    'axisId', v_activity.axis_id,
+    'activityTitle', v_activity.title,
+    'passingGrade', COALESCE(v_passing_grade, 7.00),
     'correctCount', COALESCE(v_correct_count, 0),
     'totalCount', COALESCE(v_total_count, 0),
     'feedbackVisible', v_show_feedback,
@@ -1823,7 +1933,15 @@ BEGIN
     RETURNING * INTO v_session;
   END IF;
 
-  v_xp_earned := 15 + (v_answered_count * 3) + (v_correct_count * 10);
+  IF v_answered_count > 0 AND EXISTS (
+    SELECT 1
+    FROM public.review_answers ra
+    WHERE ra.session_id = v_session.id
+  ) THEN
+    v_xp_earned := 15 + (v_answered_count * 3) + (v_correct_count * 10);
+  ELSE
+    v_xp_earned := 0;
+  END IF;
 
   RETURN jsonb_build_object(
     'sessionId', v_session.id,
@@ -1957,6 +2075,7 @@ AS $fn$
 DECLARE
   v_name TEXT := trim(COALESCE(p_name, ''));
   v_code TEXT := NULLIF(trim(COALESCE(p_code, '')), '');
+  v_passing_grade NUMERIC := COALESCE(p_passing_grade, 7.0);
   v_axis public.knowledge_axes%ROWTYPE;
 BEGIN
   PERFORM public.private_require_admin(p_token);
@@ -1965,12 +2084,16 @@ BEGIN
     RAISE EXCEPTION 'VALIDATION_ERROR: Nome do Eixo de Conhecimento é obrigatório.';
   END IF;
 
+  IF v_passing_grade < 0 OR v_passing_grade > 10 THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: A nota de corte deve estar entre 0 e 10.';
+  END IF;
+
   IF p_id IS NOT NULL THEN
     UPDATE public.knowledge_axes
     SET code = v_code,
         name = v_name,
         description = NULLIF(trim(COALESCE(p_description, '')), ''),
-        passing_grade = COALESCE(p_passing_grade, 7.0),
+        passing_grade = v_passing_grade,
         published = COALESCE(p_published, TRUE)
     WHERE id = p_id
     RETURNING * INTO v_axis;
@@ -1984,7 +2107,7 @@ BEGIN
       v_code,
       v_name,
       NULLIF(trim(COALESCE(p_description, '')), ''),
-      COALESCE(p_passing_grade, 7.0),
+      v_passing_grade,
       COALESCE(p_published, TRUE)
     )
     RETURNING * INTO v_axis;
@@ -2104,15 +2227,51 @@ DECLARE
   v_name TEXT := trim(COALESCE(p_name, ''));
   v_code TEXT := NULLIF(trim(COALESCE(p_code, '')), '');
   v_topic public.topics%ROWTYPE;
+  v_has_cycle BOOLEAN := FALSE;
 BEGIN
   PERFORM public.private_require_admin(p_token);
+
+  IF p_axis_id IS NULL OR NOT EXISTS (SELECT 1 FROM public.knowledge_axes ka WHERE ka.id = p_axis_id) THEN
+    RAISE EXCEPTION 'NOT_FOUND: Eixo de Conhecimento não encontrado.';
+  END IF;
 
   IF length(v_name) = 0 THEN
     RAISE EXCEPTION 'VALIDATION_ERROR: Nome do tópico é obrigatório.';
   END IF;
 
-  IF p_id IS NOT NULL AND p_parent_topic_id = p_id THEN
-    RAISE EXCEPTION 'VALIDATION_ERROR: Um tópico não pode ser pai de si mesmo.';
+  IF p_parent_topic_id IS NOT NULL THEN
+    IF p_id IS NOT NULL AND p_parent_topic_id = p_id THEN
+      RAISE EXCEPTION 'VALIDATION_ERROR: Um tópico não pode ser pai de si mesmo.';
+    END IF;
+
+    IF NOT EXISTS (
+      SELECT 1
+      FROM public.topics t
+      WHERE t.id = p_parent_topic_id
+        AND t.axis_id = p_axis_id
+    ) THEN
+      RAISE EXCEPTION 'VALIDATION_ERROR: O tópico pai deve pertencer ao mesmo Eixo de Conhecimento.';
+    END IF;
+
+    IF p_id IS NOT NULL THEN
+      WITH RECURSIVE ancestors AS (
+        SELECT id, parent_topic_id
+        FROM public.topics
+        WHERE id = p_parent_topic_id
+          AND axis_id = p_axis_id
+        UNION ALL
+        SELECT t.id, t.parent_topic_id
+        FROM public.topics t
+        JOIN ancestors a ON t.id = a.parent_topic_id
+        WHERE t.axis_id = p_axis_id
+      )
+      SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = p_id)
+      INTO v_has_cycle;
+
+      IF v_has_cycle THEN
+        RAISE EXCEPTION 'VALIDATION_ERROR: A hierarquia selecionada criaria um ciclo entre tópicos.';
+      END IF;
+    END IF;
   END IF;
 
   IF p_id IS NOT NULL THEN
@@ -2428,6 +2587,45 @@ BEGIN
 END;
 $fn$;
 
+CREATE OR REPLACE FUNCTION public.admin_update_student(
+  p_token TEXT,
+  p_student_id UUID,
+  p_display_name TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $fn$
+DECLARE
+  v_display_name TEXT := trim(COALESCE(p_display_name, ''));
+  v_user public.users%ROWTYPE;
+BEGIN
+  PERFORM public.private_require_admin(p_token);
+
+  IF length(v_display_name) < 2 THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: Informe o nome ou apelido do estudante (mínimo 2 caracteres).';
+  END IF;
+
+  UPDATE public.users
+  SET display_name = v_display_name
+  WHERE id = p_student_id
+    AND role = 'STUDENT'
+  RETURNING * INTO v_user;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'NOT_FOUND: Estudante não encontrado.';
+  END IF;
+
+  RETURN jsonb_build_object(
+    'id', v_user.id,
+    'username', v_user.username,
+    'displayName', v_user.display_name,
+    'active', v_user.active
+  );
+END;
+$fn$;
+
 CREATE OR REPLACE FUNCTION public.admin_delete_student(p_token TEXT, p_student_id UUID)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -2513,15 +2711,16 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $fn$
 DECLARE
-  v_id UUID := NULLIF(trim(COALESCE(p_payload ->> 'id', '')), '')::UUID;
-  v_axis_id UUID := (p_payload ->> 'axisId')::UUID;
-  v_type public.question_type := (p_payload ->> 'type')::public.question_type;
+  v_id UUID;
+  v_axis_id UUID;
+  v_type public.question_type;
   v_prompt TEXT := trim(COALESCE(p_payload ->> 'promptMarkdown', ''));
   v_image_url TEXT := NULLIF(trim(COALESCE(p_payload ->> 'imageUrl', '')), '');
   v_explanation TEXT := NULLIF(trim(COALESCE(p_payload ->> 'explanationMarkdown', '')), '');
   v_options JSONB := COALESCE(p_payload -> 'options', '[]'::JSONB);
   v_topic_ids JSONB := COALESCE(p_payload -> 'topicIds', '[]'::JSONB);
   v_topic_codes JSONB := COALESCE(p_payload -> 'topicCodes', '[]'::JSONB);
+  v_existing_question public.questions%ROWTYPE;
   v_opt JSONB;
   v_opt_idx INT := 0;
   v_correct_count INT := 0;
@@ -2531,11 +2730,32 @@ DECLARE
 BEGIN
   PERFORM public.private_require_admin(p_token);
 
+  BEGIN
+    v_id := NULLIF(trim(COALESCE(p_payload ->> 'id', '')), '')::UUID;
+    v_axis_id := NULLIF(trim(COALESCE(p_payload ->> 'axisId', '')), '')::UUID;
+    v_type := NULLIF(trim(COALESCE(p_payload ->> 'type', '')), '')::public.question_type;
+  EXCEPTION
+    WHEN invalid_text_representation OR data_exception THEN
+      RAISE EXCEPTION 'VALIDATION_ERROR: Identificador ou tipo da questão inválido.';
+  END;
+
+  IF v_axis_id IS NULL THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: Eixo de Conhecimento da questão é obrigatório.';
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM public.knowledge_axes ka WHERE ka.id = v_axis_id) THEN
+    RAISE EXCEPTION 'NOT_FOUND: Eixo de Conhecimento não encontrado.';
+  END IF;
+
+  IF v_type IS NULL THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: Tipo da questão inválido (use MULTIPLE_CHOICE ou TRUE_FALSE).';
+  END IF;
+
   IF length(v_prompt) = 0 THEN
     RAISE EXCEPTION 'VALIDATION_ERROR: O enunciado da questão é obrigatório.';
   END IF;
 
-  IF jsonb_array_length(v_options) < 2 THEN
+  IF jsonb_typeof(v_options) <> 'array' OR jsonb_array_length(v_options) < 2 THEN
     RAISE EXCEPTION 'VALIDATION_ERROR: A questão precisa ter pelo menos 2 alternativas.';
   END IF;
 
@@ -2549,6 +2769,25 @@ BEGIN
   END IF;
 
   IF v_id IS NOT NULL THEN
+    SELECT *
+    INTO v_existing_question
+    FROM public.questions
+    WHERE id = v_id;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'NOT_FOUND: Questão não encontrada.';
+    END IF;
+
+    IF v_existing_question.axis_id <> v_axis_id AND EXISTS (
+      SELECT 1
+      FROM public.activity_questions aq
+      JOIN public.activities act ON act.id = aq.activity_id
+      WHERE aq.question_id = v_id
+        AND act.axis_id = v_existing_question.axis_id
+    ) THEN
+      RAISE EXCEPTION 'VALIDATION_ERROR: Não é possível alterar o Eixo de uma questão já vinculada a atividades do eixo original.';
+    END IF;
+
     UPDATE public.questions
     SET axis_id = v_axis_id,
         type = v_type,
@@ -2556,10 +2795,6 @@ BEGIN
         image_url = v_image_url,
         explanation_markdown = v_explanation
     WHERE id = v_id;
-
-    IF NOT FOUND THEN
-      RAISE EXCEPTION 'NOT_FOUND: Questão não encontrada.';
-    END IF;
 
     DELETE FROM public.question_options WHERE question_id = v_id;
     DELETE FROM public.question_topics WHERE question_id = v_id;
@@ -2592,30 +2827,44 @@ BEGIN
     );
   END LOOP;
 
-  FOR v_topic_id IN SELECT jsonb_array_elements_text(v_topic_ids) LOOP
-    IF length(trim(v_topic_id)) > 0 THEN
-      INSERT INTO public.question_topics (question_id, topic_id)
-      VALUES (v_id, v_topic_id::UUID)
-      ON CONFLICT DO NOTHING;
-    END IF;
-  END LOOP;
+  IF jsonb_typeof(v_topic_ids) = 'array' THEN
+    FOR v_topic_id IN SELECT jsonb_array_elements_text(v_topic_ids) LOOP
+      IF length(trim(v_topic_id)) > 0 THEN
+        BEGIN
+          v_resolved_topic_id := trim(v_topic_id)::UUID;
+        EXCEPTION
+          WHEN invalid_text_representation THEN
+            RAISE EXCEPTION 'VALIDATION_ERROR: Identificador de tópico inválido.';
+        END;
 
-  FOR v_topic_code IN SELECT jsonb_array_elements_text(v_topic_codes) LOOP
-    IF length(trim(v_topic_code)) > 0 THEN
-      SELECT t.id
-      INTO v_resolved_topic_id
-      FROM public.topics t
-      WHERE t.axis_id = v_axis_id
-        AND (lower(COALESCE(t.code, '')) = lower(trim(v_topic_code)) OR lower(t.name) = lower(trim(v_topic_code)))
-      LIMIT 1;
-
-      IF v_resolved_topic_id IS NOT NULL THEN
         INSERT INTO public.question_topics (question_id, topic_id)
-        VALUES (v_id, v_resolved_topic_id)
+        SELECT v_id, t.id
+        FROM public.topics t
+        WHERE t.id = v_resolved_topic_id
+          AND t.axis_id = v_axis_id
         ON CONFLICT DO NOTHING;
       END IF;
-    END IF;
-  END LOOP;
+    END LOOP;
+  END IF;
+
+  IF jsonb_typeof(v_topic_codes) = 'array' THEN
+    FOR v_topic_code IN SELECT jsonb_array_elements_text(v_topic_codes) LOOP
+      IF length(trim(v_topic_code)) > 0 THEN
+        SELECT t.id
+        INTO v_resolved_topic_id
+        FROM public.topics t
+        WHERE t.axis_id = v_axis_id
+          AND (lower(COALESCE(t.code, '')) = lower(trim(v_topic_code)) OR lower(t.name) = lower(trim(v_topic_code)))
+        LIMIT 1;
+
+        IF v_resolved_topic_id IS NOT NULL THEN
+          INSERT INTO public.question_topics (question_id, topic_id)
+          VALUES (v_id, v_resolved_topic_id)
+          ON CONFLICT DO NOTHING;
+        END IF;
+      END IF;
+    END LOOP;
+  END IF;
 
   RETURN jsonb_build_object('id', v_id);
 END;
@@ -2726,36 +2975,107 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $fn$
 DECLARE
-  v_id UUID := NULLIF(trim(COALESCE(p_payload ->> 'id', '')), '')::UUID;
-  v_axis_id UUID := (p_payload ->> 'axisId')::UUID;
+  v_id UUID;
+  v_axis_id UUID;
   v_title TEXT := trim(COALESCE(p_payload ->> 'title', ''));
   v_desc TEXT := NULLIF(trim(COALESCE(p_payload ->> 'description', '')), '');
-  v_mode public.activity_mode := COALESCE(
-    NULLIF(p_payload ->> 'mode', '')::public.activity_mode,
-    'PRACTICE'
-  );
-  v_max_attempts INT := NULLIF(trim(COALESCE(p_payload ->> 'maxAttempts', '')), '')::INT;
-  v_starts_at TIMESTAMPTZ := NULLIF(trim(COALESCE(p_payload ->> 'startsAt', '')), '')::TIMESTAMPTZ;
-  v_ends_at TIMESTAMPTZ := NULLIF(trim(COALESCE(p_payload ->> 'endsAt', '')), '')::TIMESTAMPTZ;
-  v_grade_policy public.grade_policy := COALESCE(
-    NULLIF(p_payload ->> 'gradePolicy', '')::public.grade_policy,
-    'HIGHEST'
-  );
-  v_feedback_policy public.feedback_policy := COALESCE(
-    NULLIF(p_payload ->> 'feedbackPolicy', '')::public.feedback_policy,
-    'IMMEDIATE'
-  );
-  v_shuffle_q BOOLEAN := COALESCE((p_payload ->> 'shuffleQuestions')::BOOLEAN, TRUE);
-  v_shuffle_o BOOLEAN := COALESCE((p_payload ->> 'shuffleOptions')::BOOLEAN, TRUE);
-  v_published BOOLEAN := COALESCE((p_payload ->> 'published')::BOOLEAN, FALSE);
+  v_mode public.activity_mode := 'PRACTICE';
+  v_max_attempts INT := NULL;
+  v_starts_at TIMESTAMPTZ := NULL;
+  v_ends_at TIMESTAMPTZ := NULL;
+  v_grade_policy public.grade_policy := 'HIGHEST';
+  v_feedback_policy public.feedback_policy := 'IMMEDIATE';
+  v_shuffle_q BOOLEAN := TRUE;
+  v_shuffle_o BOOLEAN := TRUE;
+  v_published BOOLEAN := FALSE;
   v_question_ids JSONB := COALESCE(p_payload -> 'questionIds', '[]'::JSONB);
   v_qid TEXT;
+  v_qid_uuid UUID;
+  v_valid_qids UUID[] := ARRAY[]::UUID[];
   v_idx INT := 0;
 BEGIN
   PERFORM public.private_require_admin(p_token);
 
+  BEGIN
+    v_id := NULLIF(trim(COALESCE(p_payload ->> 'id', '')), '')::UUID;
+    v_axis_id := NULLIF(trim(COALESCE(p_payload ->> 'axisId', '')), '')::UUID;
+    v_mode := COALESCE(
+      NULLIF(trim(COALESCE(p_payload ->> 'mode', '')), '')::public.activity_mode,
+      'PRACTICE'
+    );
+    v_max_attempts := NULLIF(trim(COALESCE(p_payload ->> 'maxAttempts', '')), '')::INT;
+    v_starts_at := NULLIF(trim(COALESCE(p_payload ->> 'startsAt', '')), '')::TIMESTAMPTZ;
+    v_ends_at := NULLIF(trim(COALESCE(p_payload ->> 'endsAt', '')), '')::TIMESTAMPTZ;
+    v_grade_policy := COALESCE(
+      NULLIF(trim(COALESCE(p_payload ->> 'gradePolicy', '')), '')::public.grade_policy,
+      'HIGHEST'
+    );
+    v_feedback_policy := COALESCE(
+      NULLIF(trim(COALESCE(p_payload ->> 'feedbackPolicy', '')), '')::public.feedback_policy,
+      'IMMEDIATE'
+    );
+    v_shuffle_q := COALESCE((p_payload ->> 'shuffleQuestions')::BOOLEAN, TRUE);
+    v_shuffle_o := COALESCE((p_payload ->> 'shuffleOptions')::BOOLEAN, TRUE);
+    v_published := COALESCE((p_payload ->> 'published')::BOOLEAN, FALSE);
+  EXCEPTION
+    WHEN invalid_text_representation OR data_exception THEN
+      RAISE EXCEPTION 'VALIDATION_ERROR: Parâmetros da atividade em formato inválido.';
+  END;
+
+  IF v_axis_id IS NULL THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: Eixo de Conhecimento da atividade é obrigatório.';
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM public.knowledge_axes ka WHERE ka.id = v_axis_id) THEN
+    RAISE EXCEPTION 'NOT_FOUND: Eixo de Conhecimento não encontrado.';
+  END IF;
+
   IF length(v_title) = 0 THEN
     RAISE EXCEPTION 'VALIDATION_ERROR: Título da atividade é obrigatório.';
+  END IF;
+
+  IF v_starts_at IS NOT NULL AND v_ends_at IS NOT NULL AND v_starts_at >= v_ends_at THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: A data de início deve ser anterior à data de encerramento.';
+  END IF;
+
+  IF v_max_attempts IS NOT NULL AND v_max_attempts < 1 THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: O limite de tentativas deve ser pelo menos 1.';
+  END IF;
+
+  IF v_mode = 'GRADED' AND v_feedback_policy = 'IMMEDIATE' THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: Atividades avaliativas não podem usar feedback imediato.';
+  END IF;
+
+  IF jsonb_typeof(v_question_ids) <> 'array' THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: A lista de questões da atividade deve ser um array.';
+  END IF;
+
+  FOR v_qid IN SELECT jsonb_array_elements_text(v_question_ids) LOOP
+    IF length(trim(v_qid)) > 0 THEN
+      BEGIN
+        v_qid_uuid := trim(v_qid)::UUID;
+      EXCEPTION
+        WHEN invalid_text_representation THEN
+          RAISE EXCEPTION 'VALIDATION_ERROR: Identificador de questão inválido.';
+      END;
+
+      IF NOT EXISTS (
+        SELECT 1
+        FROM public.questions q
+        WHERE q.id = v_qid_uuid
+          AND q.axis_id = v_axis_id
+      ) THEN
+        RAISE EXCEPTION 'VALIDATION_ERROR: Todas as questões da atividade devem pertencer ao mesmo Eixo de Conhecimento.';
+      END IF;
+
+      IF NOT (v_qid_uuid = ANY(v_valid_qids)) THEN
+        v_valid_qids := array_append(v_valid_qids, v_qid_uuid);
+      END IF;
+    END IF;
+  END LOOP;
+
+  IF v_published AND COALESCE(array_length(v_valid_qids, 1), 0) = 0 THEN
+    RAISE EXCEPTION 'VALIDATION_ERROR: Adicione pelo menos 1 questão antes de publicar a atividade.';
   END IF;
 
   IF v_id IS NOT NULL THEN
@@ -2811,13 +3131,11 @@ BEGIN
     RETURNING id INTO v_id;
   END IF;
 
-  FOR v_qid IN SELECT jsonb_array_elements_text(v_question_ids) LOOP
+  FOREACH v_qid_uuid IN ARRAY v_valid_qids LOOP
     v_idx := v_idx + 1;
-    IF length(trim(v_qid)) > 0 THEN
-      INSERT INTO public.activity_questions (activity_id, question_id, order_index)
-      VALUES (v_id, v_qid::UUID, v_idx)
-      ON CONFLICT DO NOTHING;
-    END IF;
+    INSERT INTO public.activity_questions (activity_id, question_id, order_index)
+    VALUES (v_id, v_qid_uuid, v_idx)
+    ON CONFLICT DO NOTHING;
   END LOOP;
 
   RETURN jsonb_build_object('id', v_id);
@@ -2875,7 +3193,8 @@ BEGIN
   INTO v_activities
   FROM public.activities a
   WHERE a.axis_id = p_axis_id
-    AND a.mode = 'GRADED';
+    AND a.mode = 'GRADED'
+    AND a.published = TRUE;
 
   SELECT COALESCE(
     jsonb_agg(
@@ -2892,6 +3211,7 @@ BEGIN
             FROM public.activities a
             WHERE a.axis_id = p_axis_id
               AND a.mode = 'GRADED'
+              AND a.published = TRUE
           ),
           '{}'::JSONB
         ),
@@ -2903,6 +3223,7 @@ BEGIN
           FROM public.activities a
           WHERE a.axis_id = p_axis_id
             AND a.mode = 'GRADED'
+            AND a.published = TRUE
         ),
         'axisXp', public.private_compute_axis_xp(u.id, p_axis_id, NULL),
         'currentStreak', COALESCE((public.private_compute_student_gamification(u.id) ->> 'currentStreak')::INT, 0),
@@ -2912,6 +3233,11 @@ BEGIN
           WHERE rs.user_id = u.id
             AND rs.axis_id = p_axis_id
             AND rs.status = 'COMPLETED'
+            AND EXISTS (
+              SELECT 1
+              FROM public.review_answers ra
+              WHERE ra.session_id = rs.id
+            )
         ),
         'lastStudyAt', (public.private_compute_student_gamification(u.id) ->> 'lastStudyAt'),
         'isPassing', (
@@ -2922,6 +3248,7 @@ BEGIN
           FROM public.activities a
           WHERE a.axis_id = p_axis_id
             AND a.mode = 'GRADED'
+            AND a.published = TRUE
         )
       )
       ORDER BY u.display_name, u.username
@@ -3021,6 +3348,8 @@ GRANT EXECUTE ON FUNCTION public.admin_create_student(TEXT, TEXT, TEXT, TEXT) TO
 GRANT EXECUTE ON FUNCTION public.admin_create_students_batch(TEXT, JSONB) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_list_students(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_toggle_student_active(TEXT, UUID, BOOLEAN) TO anon, authenticated;
+REVOKE ALL ON FUNCTION public.admin_update_student(TEXT, UUID, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_update_student(TEXT, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_student(TEXT, UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_list_questions(TEXT, UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_upsert_question(TEXT, JSONB) TO anon, authenticated;

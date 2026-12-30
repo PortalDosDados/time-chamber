@@ -347,7 +347,14 @@ describe("Fluxos E2E do Administrador", () => {
         published: true,
       },
     ];
-    const topics = [
+    const topics: Array<{
+      id: string;
+      axisId: string;
+      parentTopicId: string | null;
+      code: string | null;
+      name: string;
+      orderIndex: number;
+    }> = [
       {
         id: "t-1",
         axisId: "ax-1",
@@ -479,7 +486,14 @@ describe("Fluxos E2E do Administrador", () => {
         published: true,
       },
     ];
-    const topics = [
+    const topics: Array<{
+      id: string;
+      axisId: string;
+      parentTopicId: string | null;
+      code: string | null;
+      name: string;
+      orderIndex: number;
+    }> = [
       {
         id: "t-1",
         axisId: "ax-1",
@@ -633,7 +647,14 @@ describe("Fluxos E2E do Administrador", () => {
         enrolledCount: 2,
       },
     ];
-    const topics = [
+    const topics: Array<{
+      id: string;
+      axisId: string;
+      parentTopicId: string | null;
+      code: string | null;
+      name: string;
+      orderIndex: number;
+    }> = [
       {
         id: "t-1",
         axisId: "ax-1",
@@ -964,5 +985,535 @@ describe("Fluxos E2E do Administrador", () => {
       expect(mockRpcCall).toHaveBeenCalledWith("admin_delete_question", { p_question_id: "q-2" });
       expect(screen.getByText(/Nenhuma questão neste eixo/i)).toBeTruthy();
     });
+  });
+
+  it("edita tópico com proteção de ciclo e gerencia edição de estudante, filtro vazio e limite de lote", async () => {
+    window.localStorage.setItem("sala_do_templo_session_token", "admin-token");
+
+    const topics: Array<{
+      id: string;
+      axisId: string;
+      parentTopicId: string | null;
+      code: string | null;
+      name: string;
+      orderIndex: number;
+    }> = [
+      { id: "t-1", axisId: "ax-1", parentTopicId: null, code: "1", name: "Raiz", orderIndex: 1 },
+      {
+        id: "t-2",
+        axisId: "ax-1",
+        parentTopicId: "t-1",
+        code: "1.1",
+        name: "Filho",
+        orderIndex: 2,
+      },
+      {
+        id: "t-3",
+        axisId: "ax-1",
+        parentTopicId: "t-2",
+        code: "1.1.1",
+        name: "Neto",
+        orderIndex: 3,
+      },
+    ];
+    let students = [
+      {
+        id: "stu-1",
+        username: "ana.clara",
+        displayName: "Ana Clara",
+        active: true,
+        createdAt: "2026-04-01T10:00:00Z",
+        axes: [],
+      },
+    ];
+
+    mockRpcCall.mockImplementation(async (fnName: string, params?: Record<string, unknown>) => {
+      if (fnName === "auth_me") return { user: ADMIN_USER };
+      if (fnName === "admin_get_axis_detail") {
+        return {
+          axis: {
+            id: "ax-1",
+            code: "LOG-01",
+            name: "Lógica",
+            description: null,
+            passingGrade: 7,
+            published: true,
+          },
+          topics: [...topics],
+          students: [],
+        };
+      }
+      if (fnName === "admin_upsert_topic") {
+        const idx = topics.findIndex((t) => t.id === params?.p_id);
+        if (idx >= 0) {
+          topics[idx] = {
+            ...topics[idx]!,
+            name: String(params?.p_name ?? ""),
+            code: (params?.p_code as string | null) ?? null,
+          };
+        }
+        return topics[idx] ?? topics[0];
+      }
+      if (fnName === "admin_list_students") return [...students];
+      if (fnName === "admin_update_student") {
+        students = students.map((s) =>
+          s.id === params?.p_student_id
+            ? { ...s, displayName: String(params?.p_display_name ?? s.displayName) }
+            : s,
+        );
+        return {
+          id: "stu-1",
+          username: "ana.clara",
+          displayName: String(params?.p_display_name ?? "Ana Clara"),
+          active: true,
+        };
+      }
+      throw new Error(`RPC inesperada: ${fnName}`);
+    });
+
+    const axisRender = renderAdminApp(["/admin/eixos/ax-1"]);
+
+    await waitFor(() => {
+      expect(screen.getByText("Raiz")).toBeTruthy();
+      expect(screen.getByText("Neto")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Editar tópico" })[0]!);
+    expect(screen.getByText("Editando tópico selecionado")).toBeTruthy();
+
+    const parentSelect = screen.getByLabelText("Tópico pai") as HTMLSelectElement;
+    const parentOptionValues = Array.from(parentSelect.options).map((o) => o.value);
+    expect(parentOptionValues).toEqual([""]);
+
+    fireEvent.change(screen.getByLabelText("Nome do tópico"), {
+      target: { value: "Raiz Atualizada" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+
+    await waitFor(() => {
+      expect(mockRpcCall).toHaveBeenCalledWith(
+        "admin_upsert_topic",
+        expect.objectContaining({
+          p_id: "t-1",
+          p_axis_id: "ax-1",
+          p_name: "Raiz Atualizada",
+        }),
+      );
+      expect(screen.getByText("Raiz Atualizada")).toBeTruthy();
+    });
+
+    axisRender.unmount();
+
+    renderAdminApp(["/admin/alunos"]);
+
+    await waitFor(() => {
+      expect(screen.getByText("Ana Clara")).toBeTruthy();
+    });
+
+    // Filtro sem resultados exibe estado distinto de base vazia
+    fireEvent.change(screen.getByPlaceholderText(/Buscar por nome ou @usuário/i), {
+      target: { value: "inexistente" },
+    });
+    expect(screen.getByText("Nenhum estudante encontrado para o filtro aplicado.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Limpar filtro" }));
+    expect(screen.getByText("Ana Clara")).toBeTruthy();
+
+    // Edição de estudante via admin_update_student
+    fireEvent.click(screen.getByRole("button", { name: "Editar estudante" }));
+    const editDialog = screen.getByRole("dialog");
+    fireEvent.change(within(editDialog).getByLabelText(/Nome ou Apelido/i), {
+      target: { value: "Ana Clara Silva" },
+    });
+    fireEvent.click(within(editDialog).getByRole("button", { name: "Salvar alterações" }));
+
+    await waitFor(() => {
+      expect(mockRpcCall).toHaveBeenCalledWith("admin_update_student", {
+        p_student_id: "stu-1",
+        p_display_name: "Ana Clara Silva",
+      });
+      expect(screen.getByText("Ana Clara Silva")).toBeTruthy();
+    });
+
+    // Lote acima de 200 linhas exibe aviso e bloqueia envio
+    fireEvent.click(screen.getByRole("button", { name: "Cadastrar em lote" }));
+    const overBatch = Array.from({ length: 201 }, (_, idx) => `Aluno ${idx + 1}`).join("\n");
+    fireEvent.change(screen.getByPlaceholderText(/Bruno Lima/i), {
+      target: { value: overBatch },
+    });
+    expect(screen.getByText(/acima do limite máximo de 200/i)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: /Gerar contas em lote/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("reseta formulários ao trocar eixo, remove alternativa em múltipla escolha, exibe erros de lote e bloqueia atividade GRADED+IMMEDIATE ou vazia", async () => {
+    window.localStorage.setItem("sala_do_templo_session_token", "admin-token");
+
+    const axes = [
+      {
+        id: "ax-1",
+        code: "LOG-01",
+        name: "Lógica",
+        description: null,
+        passingGrade: 7,
+        published: true,
+      },
+      {
+        id: "ax-2",
+        code: "RED-01",
+        name: "Redes",
+        description: null,
+        passingGrade: 7,
+        published: true,
+      },
+    ];
+    const questionsByAxis: Record<string, Array<Record<string, unknown>>> = {
+      "ax-1": [
+        {
+          id: "q-1",
+          axisId: "ax-1",
+          type: "MULTIPLE_CHOICE",
+          promptMarkdown: "Questão de Lógica",
+          imageUrl: null,
+          explanationMarkdown: null,
+          createdAt: "2026-04-01T10:00:00Z",
+          topicIds: [],
+          options: [
+            { id: "o-1", text: "Opt A", isCorrect: true, orderIndex: 1 },
+            { id: "o-2", text: "Opt B", isCorrect: false, orderIndex: 2 },
+            { id: "o-3", text: "Opt C", isCorrect: false, orderIndex: 3 },
+          ],
+        },
+      ],
+      "ax-2": [],
+    };
+    const activitiesByAxis: Record<string, Array<Record<string, unknown>>> = {
+      "ax-1": [
+        {
+          id: "act-1",
+          axisId: "ax-1",
+          title: "Atividade Lógica",
+          description: null,
+          mode: "PRACTICE",
+          maxAttempts: null,
+          startsAt: null,
+          endsAt: null,
+          gradePolicy: "HIGHEST",
+          feedbackPolicy: "IMMEDIATE",
+          shuffleQuestions: true,
+          shuffleOptions: true,
+          published: true,
+          createdAt: "2026-04-01T10:00:00Z",
+          questionIds: ["q-1"],
+          attemptCount: 0,
+        },
+      ],
+      "ax-2": [],
+    };
+
+    mockRpcCall.mockImplementation(async (fnName: string, params?: Record<string, unknown>) => {
+      if (fnName === "auth_me") return { user: ADMIN_USER };
+      if (fnName === "admin_list_axes") return axes;
+      if (fnName === "admin_get_axis_detail") {
+        const axis = axes.find((a) => a.id === params?.p_axis_id) ?? axes[0]!;
+        return { axis, topics: [], students: [] };
+      }
+      if (fnName === "admin_list_questions") {
+        return questionsByAxis[String(params?.p_axis_id ?? "ax-1")] ?? [];
+      }
+      if (fnName === "admin_list_activities") {
+        return activitiesByAxis[String(params?.p_axis_id ?? "ax-1")] ?? [];
+      }
+      if (fnName === "admin_import_questions_batch") {
+        return { importedCount: 1 };
+      }
+      throw new Error(`RPC inesperada: ${fnName}`);
+    });
+
+    renderAdminApp(["/admin/questoes"]);
+
+    await waitFor(() => {
+      expect(screen.getByText("Questão de Lógica")).toBeTruthy();
+    });
+
+    // Editar questão e trocar eixo -> deve resetar formulário
+    fireEvent.click(screen.getByRole("button", { name: "Editar questão" }));
+    expect(screen.getByText("Editar questão")).toBeTruthy();
+    fireEvent.change(screen.getByDisplayValue("LOG-01 — Lógica"), {
+      target: { value: "ax-2" },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Nova questão")).toBeTruthy();
+      expect(
+        (screen.getByPlaceholderText("Digite o enunciado em Markdown...") as HTMLTextAreaElement)
+          .value,
+      ).toBe("");
+    });
+
+    // Remover alternativa marcada como correta reatribui correta à próxima alternativa restante
+    fireEvent.click(screen.getByRole("button", { name: "Remover alternativa A" }));
+    expect(screen.queryByPlaceholderText("Alternativa D")).toBeNull();
+    expect(
+      (screen.getByLabelText("Marcar alternativa A como correta") as HTMLInputElement).checked,
+    ).toBe(true);
+
+    // Importação em lote com erro exibe detalhes das issues
+    fireEvent.click(screen.getByRole("button", { name: /Importar lote/i }));
+    fireEvent.change(screen.getByPlaceholderText(/"promptMarkdown"/i), {
+      target: {
+        value: JSON.stringify([
+          {
+            type: "TRUE_FALSE",
+            promptMarkdown: "Inválida",
+            options: [
+              { text: "Verdadeiro", isCorrect: true },
+              { text: "Falso", isCorrect: true },
+            ],
+          },
+        ]),
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Importar questões" }));
+    await waitFor(() => {
+      expect(screen.getByText(/1 erro\(s\) encontrado\(s\) no lote/i)).toBeTruthy();
+      expect(screen.getByText(/Item #1:/i)).toBeTruthy();
+    });
+
+    // Navegar para Atividades
+    fireEvent.click(
+      within(screen.getByRole("navigation")).getByRole("link", { name: /^Atividades$/i }),
+    );
+    await waitFor(() => {
+      expect(screen.getByText("Atividade Lógica")).toBeTruthy();
+    });
+
+    // Editar atividade e trocar eixo -> deve resetar formulário
+    fireEvent.click(screen.getByRole("button", { name: "Editar atividade" }));
+    expect((screen.getByPlaceholderText(/Avaliação 01/i) as HTMLInputElement).value).toBe(
+      "Atividade Lógica",
+    );
+    fireEvent.change(screen.getByLabelText("Eixo de Conhecimento"), {
+      target: { value: "ax-2" },
+    });
+    await waitFor(() => {
+      expect((screen.getByPlaceholderText(/Avaliação 01/i) as HTMLInputElement).value).toBe("");
+    });
+
+    // Bloqueio de GRADED + IMMEDIATE na UI
+    fireEvent.change(screen.getByLabelText("Modo"), { target: { value: "GRADED" } });
+    const feedbackSelect = screen.getByLabelText("Política de feedback") as HTMLSelectElement;
+    expect(feedbackSelect.value).toBe("AFTER_SUBMIT");
+    const immediateOption = Array.from(feedbackSelect.options).find(
+      (opt) => opt.value === "IMMEDIATE",
+    );
+    expect(immediateOption?.disabled).toBe(true);
+
+    // Bloqueio ao tentar publicar atividade sem questões
+    fireEvent.change(screen.getByPlaceholderText(/Avaliação 01/i), {
+      target: { value: "Prova Vazia" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Criar atividade/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Selecione pelo menos 1 questão antes de publicar a atividade/i),
+      ).toBeTruthy();
+      expect(mockRpcCall).not.toHaveBeenCalledWith("admin_upsert_activity", expect.anything());
+    });
+  });
+
+  it("abre atividade de reforço pré-filtrada pelo tópico crítico e filtra boletim em Relatórios", async () => {
+    window.localStorage.setItem("sala_do_templo_session_token", "admin-token");
+
+    const axes = [
+      {
+        id: "ax-1",
+        code: "LOG-01",
+        name: "Lógica",
+        description: null,
+        passingGrade: 7,
+        published: true,
+      },
+      {
+        id: "ax-2",
+        code: "RED-01",
+        name: "Redes",
+        description: null,
+        passingGrade: 7,
+        published: true,
+      },
+    ];
+    const topicsByAxis: Record<string, Array<Record<string, unknown>>> = {
+      "ax-1": [],
+      "ax-2": [
+        {
+          id: "t-crit",
+          axisId: "ax-2",
+          parentTopicId: null,
+          code: "2.1",
+          name: "Sub-redes",
+          orderIndex: 1,
+        },
+        {
+          id: "t-ok",
+          axisId: "ax-2",
+          parentTopicId: null,
+          code: "2.2",
+          name: "DNS",
+          orderIndex: 2,
+        },
+      ],
+    };
+    const questionsByAxis: Record<string, Array<Record<string, unknown>>> = {
+      "ax-1": [],
+      "ax-2": [
+        {
+          id: "q-crit",
+          axisId: "ax-2",
+          type: "TRUE_FALSE",
+          promptMarkdown: "Questão de Sub-redes",
+          imageUrl: null,
+          explanationMarkdown: null,
+          createdAt: "2026-04-01T10:00:00Z",
+          topicIds: ["t-crit"],
+          options: [
+            { id: "o-1", text: "Verdadeiro", isCorrect: true, orderIndex: 1 },
+            { id: "o-2", text: "Falso", isCorrect: false, orderIndex: 2 },
+          ],
+        },
+        {
+          id: "q-ok",
+          axisId: "ax-2",
+          type: "TRUE_FALSE",
+          promptMarkdown: "Questão de DNS",
+          imageUrl: null,
+          explanationMarkdown: null,
+          createdAt: "2026-04-01T10:00:00Z",
+          topicIds: ["t-ok"],
+          options: [
+            { id: "o-3", text: "Verdadeiro", isCorrect: true, orderIndex: 1 },
+            { id: "o-4", text: "Falso", isCorrect: false, orderIndex: 2 },
+          ],
+        },
+      ],
+    };
+
+    mockRpcCall.mockImplementation(async (fnName: string, params?: Record<string, unknown>) => {
+      if (fnName === "auth_me") return { user: ADMIN_USER };
+      if (fnName === "admin_get_dashboard") {
+        return {
+          counts: {
+            axes: 2,
+            topics: 2,
+            students: 2,
+            questions: 2,
+            publishedActivities: 1,
+            submittedAttempts: 2,
+          },
+          criticalTopics: [
+            {
+              topicId: "t-crit",
+              topicCode: "2.1",
+              topicName: "Sub-redes",
+              axisId: "ax-2",
+              axisName: "Redes",
+              totalAnswers: 10,
+              correctAnswers: 4,
+              accuracyPct: 40,
+            },
+          ],
+        };
+      }
+      if (fnName === "admin_list_axes") return axes;
+      if (fnName === "admin_get_axis_detail") {
+        const axisId = String(params?.p_axis_id ?? "ax-1");
+        return {
+          axis: axes.find((a) => a.id === axisId) ?? axes[0]!,
+          topics: topicsByAxis[axisId] ?? [],
+          students: [],
+        };
+      }
+      if (fnName === "admin_list_questions") {
+        return questionsByAxis[String(params?.p_axis_id ?? "ax-1")] ?? [];
+      }
+      if (fnName === "admin_list_activities") return [];
+      if (fnName === "admin_get_reports") {
+        return {
+          axis: { id: "ax-1", code: "LOG-01", name: "Lógica", passingGrade: 7 },
+          gradedActivities: [{ id: "act-1", title: "Prova 1", gradePolicy: "HIGHEST" }],
+          students: [
+            {
+              studentId: "stu-1",
+              username: "ana.clara",
+              displayName: "Ana Clara",
+              grades: { "act-1": 8.5 },
+              average: 8.5,
+              isPassing: true,
+            },
+            {
+              studentId: "stu-2",
+              username: "bruno.lima",
+              displayName: "Bruno Lima",
+              grades: { "act-1": 4.0 },
+              average: 4.0,
+              isPassing: false,
+            },
+          ],
+          topics: topicsByAxis["ax-2"]!,
+          answers: [
+            {
+              studentId: "stu-2",
+              questionId: "q-crit",
+              axisId: "ax-2",
+              isCorrect: false,
+              topicIds: ["t-crit"],
+            },
+          ],
+        };
+      }
+      throw new Error(`RPC inesperada: ${fnName}`);
+    });
+
+    renderAdminApp(["/admin"]);
+
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: "Criar atividade de reforço" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("link", { name: "Criar atividade de reforço" }));
+
+    await waitFor(() => {
+      expect((screen.getByLabelText("Eixo de Conhecimento") as HTMLSelectElement).value).toBe(
+        "ax-2",
+      );
+      expect((screen.getByLabelText("Modo") as HTMLSelectElement).value).toBe("PRACTICE");
+      expect(screen.getByText("Questão de Sub-redes")).toBeTruthy();
+      expect(screen.queryByText("Questão de DNS")).toBeNull();
+    });
+
+    fireEvent.click(
+      within(screen.getByRole("navigation")).getByRole("link", { name: /Boletins e Diagnóstico/i }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("@ana.clara")).toBeTruthy();
+      expect(screen.getByText("@bruno.lima")).toBeTruthy();
+      expect(
+        screen.getAllByRole("link", { name: "Criar atividade de reforço" }).length,
+      ).toBeGreaterThan(0);
+    });
+
+    fireEvent.change(screen.getByLabelText("Buscar estudante no boletim"), {
+      target: { value: "bruno" },
+    });
+    expect(screen.queryByText("@ana.clara")).toBeNull();
+    expect(screen.getByText("@bruno.lima")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Limpar filtros" }));
+    fireEvent.change(screen.getByLabelText("Filtrar boletim por situação"), {
+      target: { value: "PASSING" },
+    });
+    expect(screen.getByText("@ana.clara")).toBeTruthy();
+    expect(screen.queryByText("@bruno.lima")).toBeNull();
   });
 });

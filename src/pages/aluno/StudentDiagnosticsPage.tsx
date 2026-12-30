@@ -1,10 +1,11 @@
-import { BarChart2 } from "lucide-react";
+import { BarChart2, PlayCircle, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { Banner } from "@/components/Banner";
 import { DiagnosticsView } from "@/components/DiagnosticsView";
 import { EmptyState, LoadingState } from "@/components/LoadingState";
 import { buildDiagnosticsReport } from "@/lib/diagnostics";
-import { rpcCall } from "@/lib/supabase";
+import { formatRpcErrorMessage, rpcCall } from "@/lib/supabase";
 import type { StudentDiagnosticsResponse } from "@/types/domain";
 
 export function StudentDiagnosticsPage() {
@@ -15,12 +16,13 @@ export function StudentDiagnosticsPage() {
 
   useEffect(() => {
     setLoading(true);
+    setError(null);
     rpcCall<StudentDiagnosticsResponse>("student_get_diagnostics", {
       p_axis_id: selectedAxisId || null,
     })
       .then(setData)
       .catch((err) => {
-        setError(err instanceof Error ? err.message : "Erro ao carregar diagnóstico.");
+        setError(formatRpcErrorMessage(err, "Erro ao carregar diagnóstico."));
       })
       .finally(() => setLoading(false));
   }, [selectedAxisId]);
@@ -29,6 +31,22 @@ export function StudentDiagnosticsPage() {
     if (!data) return null;
     return buildDiagnosticsReport(data.topics, data.answers);
   }, [data]);
+
+  const weakTopics = useMemo(() => {
+    if (!report) return [];
+    return report.difficultyRanking.filter((t) => t.trafficLight !== "GREEN");
+  }, [report]);
+
+  const reviewTargetAxisId = useMemo(() => {
+    if (weakTopics.length === 0) return null;
+    if (selectedAxisId) return selectedAxisId;
+    return weakTopics[0]?.axisId ?? null;
+  }, [selectedAxisId, weakTopics]);
+
+  const reviewTargetAxisName = useMemo(() => {
+    if (!reviewTargetAxisId || !data) return null;
+    return data.axes.find((a) => a.id === reviewTargetAxisId)?.name ?? null;
+  }, [data, reviewTargetAxisId]);
 
   return (
     <div className="space-y-6">
@@ -42,6 +60,7 @@ export function StudentDiagnosticsPage() {
 
         {data && data.axes.length > 0 ? (
           <select
+            aria-label="Filtrar diagnóstico por eixo"
             value={selectedAxisId}
             onChange={(e) => setSelectedAxisId(e.target.value)}
             className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
@@ -68,7 +87,31 @@ export function StudentDiagnosticsPage() {
           description="Inscreva-se em um Eixo de Conhecimento e responda às atividades para gerar o diagnóstico."
         />
       ) : (
-        <DiagnosticsView report={report} />
+        <div className="space-y-6">
+          {reviewTargetAxisId ? (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
+              <div className="space-y-0.5">
+                <p className="inline-flex items-center gap-1.5 text-sm font-bold text-amber-950">
+                  <Sparkles className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                  {weakTopics.length} tópico(s) abaixo de 70% identificado(s)
+                </p>
+                <p className="text-xs text-amber-900">
+                  {reviewTargetAxisName
+                    ? `Pratique os pontos críticos de ${reviewTargetAxisName} sem afetar suas notas oficiais.`
+                    : "Pratique seus pontos críticos sem afetar suas notas oficiais."}
+                </p>
+              </div>
+              <Link
+                to={`/aluno/eixos/${reviewTargetAxisId}/revisao?limit=5`}
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                <PlayCircle className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                Iniciar Revisão Guiada
+              </Link>
+            </div>
+          ) : null}
+          <DiagnosticsView report={report} />
+        </div>
       )}
     </div>
   );

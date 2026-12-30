@@ -12,12 +12,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Banner } from "@/components/Banner";
 import { EmptyState, LoadingState } from "@/components/LoadingState";
 import { useToast } from "@/contexts/ToastContext";
 import { shuffleArray } from "@/lib/shuffle";
-import { rpcCall } from "@/lib/supabase";
+import { formatRpcErrorMessage, rpcCall } from "@/lib/supabase";
 import type {
   ActivityMode,
   AdminActivityDto,
@@ -38,8 +39,30 @@ function toLocalDatetimeInput(iso: string | null): string {
   return new Date(date.getTime() - offset).toISOString().slice(0, 16);
 }
 
+function formatDateTimeRange(startsAt: string | null, endsAt: string | null): string | null {
+  if (!startsAt && !endsAt) return null;
+  const fmt = (iso: string) =>
+    new Date(iso).toLocaleString("pt-BR", {
+      dateStyle: "short",
+      timeStyle: "short",
+    });
+  if (startsAt && endsAt) {
+    return `Janela: ${fmt(startsAt)} até ${fmt(endsAt)}`;
+  }
+  if (startsAt) {
+    return `Início: ${fmt(startsAt)}`;
+  }
+  return `Prazo: ${fmt(endsAt!)}`;
+}
+
 export function AdminActivitiesPage() {
   const { showToast } = useToast();
+  const [searchParams] = useSearchParams();
+  const initialParamsRef = useRef({
+    axisId: searchParams.get("axisId") ?? "",
+    topicId: searchParams.get("topicId") ?? "",
+    mode: searchParams.get("mode") ?? "",
+  });
 
   const [axes, setAxes] = useState<KnowledgeAxisSummary[]>([]);
   const [selectedAxisId, setSelectedAxisId] = useState("");
@@ -73,12 +96,30 @@ export function AdminActivitiesPage() {
   const [actModeFilter, setActModeFilter] = useState<"ALL" | ActivityMode>("ALL");
 
   useEffect(() => {
+    const {
+      axisId: paramAxisId,
+      topicId: paramTopicId,
+      mode: paramMode,
+    } = initialParamsRef.current;
+    if (paramMode === "PRACTICE" || paramMode === "GRADED") {
+      setMode(paramMode);
+      setFeedbackPolicy(paramMode === "GRADED" ? "AFTER_SUBMIT" : "IMMEDIATE");
+    }
+    if (paramTopicId) {
+      setQTopicFilter(paramTopicId);
+    }
+
     rpcCall<KnowledgeAxisSummary[]>("admin_list_axes")
       .then((list) => {
         setAxes(list);
-        if (list[0]) setSelectedAxisId(list[0].id);
+        const preferredAxis = paramAxisId ? list.find((a) => a.id === paramAxisId) : undefined;
+        if (preferredAxis) {
+          setSelectedAxisId(preferredAxis.id);
+        } else if (list[0]) {
+          setSelectedAxisId(list[0].id);
+        }
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Erro ao carregar eixos."))
+      .catch((err) => setError(formatRpcErrorMessage(err, "Erro ao carregar eixos.")))
       .finally(() => setLoading(false));
   }, []);
 
@@ -93,11 +134,18 @@ export function AdminActivitiesPage() {
           () => null,
         ),
       ]);
+      const loadedTopics = detail?.topics ?? [];
       setActivities(acts);
       setQuestions(qs);
-      setTopics(detail?.topics ?? []);
+      setTopics(loadedTopics);
+      if (detail !== null) {
+        setQTopicFilter((prev) => {
+          if (!prev || prev === "__NONE__") return prev;
+          return loadedTopics.some((t) => t.id === prev) ? prev : "";
+        });
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar atividades.");
+      setError(formatRpcErrorMessage(err, "Erro ao carregar atividades."));
     } finally {
       setLoading(false);
     }
@@ -170,7 +218,7 @@ export function AdminActivitiesPage() {
     }
   }, [selectedAxisId, loadAxisData]);
 
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     setEditingId(null);
     setTitle("");
     setDescription("");
@@ -184,6 +232,14 @@ export function AdminActivitiesPage() {
     setShuffleOptions(true);
     setPublished(true);
     setSelectedQuestionIds([]);
+  }, []);
+
+  const handleAxisChange = (nextAxisId: string) => {
+    setSelectedAxisId(nextAxisId);
+    resetForm();
+    setQTopicFilter("");
+    setQSearch("");
+    setQTypeFilter("ALL");
   };
 
   const handleEdit = (act: AdminActivityDto) => {
@@ -257,7 +313,7 @@ export function AdminActivitiesPage() {
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao alterar status da atividade.",
+        message: formatRpcErrorMessage(err, "Erro ao alterar status da atividade."),
       });
     } finally {
       setTogglingId(null);
@@ -289,6 +345,43 @@ export function AdminActivitiesPage() {
       return;
     }
 
+    if (mode === "GRADED" && feedbackPolicy === "IMMEDIATE") {
+      showToast({
+        type: "error",
+        message: "Atividades avaliativas não podem usar feedback imediato.",
+      });
+      return;
+    }
+
+    if (startsAt && endsAt && new Date(startsAt).getTime() >= new Date(endsAt).getTime()) {
+      showToast({
+        type: "error",
+        message: "A data de início deve ser anterior à data de término.",
+      });
+      return;
+    }
+
+    let parsedMaxAttempts: number | null = null;
+    if (maxAttempts.trim() !== "") {
+      const parsed = Number(maxAttempts.trim());
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        showToast({
+          type: "error",
+          message: "O máximo de tentativas deve ser um número inteiro maior ou igual a 1.",
+        });
+        return;
+      }
+      parsedMaxAttempts = parsed;
+    }
+
+    if (published && selectedQuestionIds.length === 0) {
+      showToast({
+        type: "error",
+        message: "Selecione pelo menos 1 questão antes de publicar a atividade.",
+      });
+      return;
+    }
+
     setSaving(true);
     try {
       await rpcCall("admin_upsert_activity", {
@@ -298,7 +391,7 @@ export function AdminActivitiesPage() {
           title: title.trim(),
           description: description.trim() || null,
           mode,
-          maxAttempts: maxAttempts ? Number.parseInt(maxAttempts, 10) : null,
+          maxAttempts: parsedMaxAttempts,
           startsAt: startsAt ? new Date(startsAt).toISOString() : null,
           endsAt: endsAt ? new Date(endsAt).toISOString() : null,
           gradePolicy,
@@ -318,7 +411,7 @@ export function AdminActivitiesPage() {
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao salvar atividade.",
+        message: formatRpcErrorMessage(err, "Erro ao salvar atividade."),
       });
     } finally {
       setSaving(false);
@@ -329,12 +422,15 @@ export function AdminActivitiesPage() {
     if (!selectedAxisId || !window.confirm("Excluir esta atividade e suas tentativas?")) return;
     try {
       await rpcCall("admin_delete_activity", { p_activity_id: activityId });
+      if (editingId === activityId) {
+        resetForm();
+      }
       await loadAxisData(selectedAxisId);
       showToast({ type: "success", message: "Atividade removida." });
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao excluir atividade.",
+        message: formatRpcErrorMessage(err, "Erro ao excluir atividade."),
       });
     }
   };
@@ -350,10 +446,13 @@ export function AdminActivitiesPage() {
       </div>
 
       <div>
-        <label className="block text-xs font-medium text-slate-600">Eixo de Conhecimento</label>
+        <label htmlFor="activity-axis-select" className="block text-xs font-medium text-slate-600">
+          Eixo de Conhecimento
+        </label>
         <select
+          id="activity-axis-select"
           value={selectedAxisId}
-          onChange={(e) => setSelectedAxisId(e.target.value)}
+          onChange={(e) => handleAxisChange(e.target.value)}
           className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm sm:max-w-md"
         >
           <option value="">Selecione o eixo...</option>
@@ -388,8 +487,14 @@ export function AdminActivitiesPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600">Modo</label>
+              <label
+                htmlFor="activity-mode-select"
+                className="block text-xs font-medium text-slate-600"
+              >
+                Modo
+              </label>
               <select
+                id="activity-mode-select"
                 value={mode}
                 onChange={(e) => {
                   const next = e.target.value as ActivityMode;
@@ -416,15 +521,32 @@ export function AdminActivitiesPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600">
+              <label
+                htmlFor="activity-feedback-select"
+                className="block text-xs font-medium text-slate-600"
+              >
                 Política de feedback
               </label>
               <select
+                id="activity-feedback-select"
                 value={feedbackPolicy}
-                onChange={(e) => setFeedbackPolicy(e.target.value as FeedbackPolicy)}
+                onChange={(e) => {
+                  const next = e.target.value as FeedbackPolicy;
+                  if (mode === "GRADED" && next === "IMMEDIATE") {
+                    showToast({
+                      type: "warning",
+                      message: "Atividades avaliativas não permitem feedback imediato.",
+                    });
+                    setFeedbackPolicy("AFTER_SUBMIT");
+                    return;
+                  }
+                  setFeedbackPolicy(next);
+                }}
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               >
-                <option value="IMMEDIATE">Imediato (apenas Treino)</option>
+                <option value="IMMEDIATE" disabled={mode === "GRADED"}>
+                  Imediato (apenas Treino)
+                </option>
                 <option value="AFTER_SUBMIT">Após finalizar tentativa</option>
                 <option value="AFTER_DEADLINE">Após prazo final</option>
               </select>
@@ -834,9 +956,17 @@ export function AdminActivitiesPage() {
                     </div>
                     <h3 className="mt-1.5 text-base font-bold text-slate-900">{act.title}</h3>
                     <p className="text-xs text-slate-500">
-                      {act.questionIds.length} questão(ões) · {act.attemptCount} tentativa(s) ·
-                      Política {act.gradePolicy} / {act.feedbackPolicy}
+                      {act.questionIds.length} questão(ões) · {act.attemptCount} tentativa(s) ·{" "}
+                      {act.maxAttempts !== null
+                        ? `${act.maxAttempts} tentativa(s) máx.`
+                        : "Tentativas ilimitadas"}{" "}
+                      · Política {act.gradePolicy} / {act.feedbackPolicy}
                     </p>
+                    {formatDateTimeRange(act.startsAt, act.endsAt) ? (
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {formatDateTimeRange(act.startsAt, act.endsAt)}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="flex items-center gap-1">
                     <button

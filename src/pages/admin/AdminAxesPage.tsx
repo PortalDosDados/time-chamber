@@ -1,10 +1,10 @@
 import { Compass, Eye, EyeOff, Pencil, Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Banner } from "@/components/Banner";
 import { EmptyState, LoadingState } from "@/components/LoadingState";
 import { useToast } from "@/contexts/ToastContext";
-import { rpcCall } from "@/lib/supabase";
+import { formatRpcErrorMessage, rpcCall } from "@/lib/supabase";
 import type { KnowledgeAxisSummary } from "@/types/domain";
 
 export function AdminAxesPage() {
@@ -14,6 +14,7 @@ export function AdminAxesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const formRef = useRef<HTMLFormElement | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
@@ -21,6 +22,7 @@ export function AdminAxesPage() {
   const [passingGrade, setPassingGrade] = useState("7.0");
   const [published, setPublished] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const loadAxes = useCallback(async () => {
     setLoading(true);
@@ -29,7 +31,7 @@ export function AdminAxesPage() {
       const list = await rpcCall<KnowledgeAxisSummary[]>("admin_list_axes");
       setAxes(list);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar eixos de conhecimento.");
+      setError(formatRpcErrorMessage(err, "Erro ao carregar eixos de conhecimento."));
     } finally {
       setLoading(false);
     }
@@ -55,6 +57,7 @@ export function AdminAxesPage() {
     setDescription(axis.description ?? "");
     setPassingGrade(String(axis.passingGrade));
     setPublished(axis.published);
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -65,6 +68,11 @@ export function AdminAxesPage() {
     }
 
     const parsedPassing = Number.parseFloat(passingGrade.replace(",", "."));
+    if (!Number.isFinite(parsedPassing) || parsedPassing < 0 || parsedPassing > 10) {
+      showToast({ type: "error", message: "A nota de corte deve estar entre 0 e 10." });
+      return;
+    }
+
     setSaving(true);
     try {
       await rpcCall("admin_upsert_axis", {
@@ -72,7 +80,7 @@ export function AdminAxesPage() {
         p_code: code.trim() || null,
         p_name: name.trim(),
         p_description: description.trim() || null,
-        p_passing_grade: Number.isFinite(parsedPassing) ? parsedPassing : 7.0,
+        p_passing_grade: parsedPassing,
         p_published: published,
       });
       showToast({
@@ -86,10 +94,42 @@ export function AdminAxesPage() {
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao salvar eixo.",
+        message: formatRpcErrorMessage(err, "Erro ao salvar eixo."),
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleTogglePublished = async (axis: KnowledgeAxisSummary) => {
+    const nextPublished = !axis.published;
+    setTogglingId(axis.id);
+    try {
+      await rpcCall("admin_upsert_axis", {
+        p_id: axis.id,
+        p_code: axis.code ?? null,
+        p_name: axis.name,
+        p_description: axis.description ?? null,
+        p_passing_grade: axis.passingGrade,
+        p_published: nextPublished,
+      });
+      if (editingId === axis.id) {
+        setPublished(nextPublished);
+      }
+      showToast({
+        type: "success",
+        message: nextPublished
+          ? "Eixo publicado para os estudantes."
+          : "Eixo movido para rascunho.",
+      });
+      await loadAxes();
+    } catch (err) {
+      showToast({
+        type: "error",
+        message: formatRpcErrorMessage(err, "Erro ao alterar visibilidade do eixo."),
+      });
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -104,12 +144,15 @@ export function AdminAxesPage() {
 
     try {
       await rpcCall("admin_delete_axis", { p_axis_id: axis.id });
+      if (editingId === axis.id) {
+        resetForm();
+      }
       showToast({ type: "success", message: "Eixo removido." });
       await loadAxes();
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao excluir eixo.",
+        message: formatRpcErrorMessage(err, "Erro ao excluir eixo."),
       });
     }
   };
@@ -127,6 +170,7 @@ export function AdminAxesPage() {
       {error ? <Banner variant="error" message={error} /> : null}
 
       <form
+        ref={formRef}
         onSubmit={handleSubmit}
         className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
       >
@@ -135,8 +179,11 @@ export function AdminAxesPage() {
         </h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-4">
           <div>
-            <label className="block text-xs font-medium text-slate-600">Código (opcional)</label>
+            <label htmlFor="axis-code" className="block text-xs font-medium text-slate-600">
+              Código (opcional)
+            </label>
             <input
+              id="axis-code"
               type="text"
               placeholder="Ex.: LOG-01"
               value={code}
@@ -145,8 +192,11 @@ export function AdminAxesPage() {
             />
           </div>
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-600">Nome do Eixo *</label>
+            <label htmlFor="axis-name" className="block text-xs font-medium text-slate-600">
+              Nome do Eixo *
+            </label>
             <input
+              id="axis-name"
               type="text"
               placeholder="Ex.: Lógica de Programação"
               value={name}
@@ -155,9 +205,18 @@ export function AdminAxesPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-600">Nota de corte</label>
+            <label
+              htmlFor="axis-passing-grade"
+              className="block text-xs font-medium text-slate-600"
+            >
+              Nota de corte
+            </label>
             <input
-              type="text"
+              id="axis-passing-grade"
+              type="number"
+              min={0}
+              max={10}
+              step="0.1"
               placeholder="7.0"
               value={passingGrade}
               onChange={(e) => setPassingGrade(e.target.value)}
@@ -165,8 +224,11 @@ export function AdminAxesPage() {
             />
           </div>
           <div className="sm:col-span-4">
-            <label className="block text-xs font-medium text-slate-600">Descrição</label>
+            <label htmlFor="axis-description" className="block text-xs font-medium text-slate-600">
+              Descrição
+            </label>
             <input
+              id="axis-description"
               type="text"
               placeholder="Resumo do conteúdo abordado neste eixo"
               value={description}
@@ -177,8 +239,12 @@ export function AdminAxesPage() {
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+          <label
+            htmlFor="axis-published"
+            className="inline-flex items-center gap-2 text-sm text-slate-700"
+          >
             <input
+              id="axis-published"
               type="checkbox"
               checked={published}
               onChange={(e) => setPublished(e.target.checked)}
@@ -250,10 +316,35 @@ export function AdminAxesPage() {
                     </div>
                     <h3 className="mt-1.5 text-lg font-bold text-slate-900">{axis.name}</h3>
                   </div>
-                  <div className="flex gap-1">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={togglingId === axis.id}
+                      onClick={() => void handleTogglePublished(axis)}
+                      aria-label={axis.published ? "Ocultar eixo" : "Publicar eixo"}
+                      title={axis.published ? "Mover para rascunho" : "Publicar eixo"}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                        axis.published
+                          ? "text-slate-600 hover:bg-slate-100"
+                          : "bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                      }`}
+                    >
+                      {axis.published ? (
+                        <>
+                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                          Ocultar
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          Publicar
+                        </>
+                      )}
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleEdit(axis)}
+                      aria-label="Editar eixo"
                       title="Editar eixo"
                       className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
                     >
@@ -262,6 +353,7 @@ export function AdminAxesPage() {
                     <button
                       type="button"
                       onClick={() => void handleDelete(axis)}
+                      aria-label="Excluir eixo"
                       title="Excluir eixo"
                       className="rounded-lg p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
                     >

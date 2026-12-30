@@ -193,6 +193,13 @@ export interface StudentPinResetResult {
   tempPin: string;
 }
 
+export interface AdminStudentUpdateResult {
+  id: string;
+  username: string;
+  displayName: string;
+  active: boolean;
+}
+
 export interface AdminBatchStudentError {
   index: number;
   displayName: string;
@@ -399,6 +406,7 @@ export interface StudentStartAttemptResponse {
   };
   questions: StudentAttemptQuestion[];
   answers: Record<string, string>;
+  immediateFeedback?: Record<string, ImmediateQuestionFeedback>;
 }
 
 export interface ImmediateQuestionFeedback {
@@ -438,6 +446,9 @@ export interface StudentAttemptResultResponse {
     score: number;
     submittedAt: string | null;
   };
+  axisId?: string;
+  activityTitle?: string;
+  passingGrade?: number;
   correctCount: number;
   totalCount: number;
   feedbackVisible: boolean;

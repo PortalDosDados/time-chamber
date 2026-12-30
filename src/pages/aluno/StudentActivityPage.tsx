@@ -21,7 +21,7 @@ import { LoadingState } from "@/components/LoadingState";
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { useToast } from "@/contexts/ToastContext";
 import { computeAnswerStreak } from "@/lib/gamification";
-import { rpcCall } from "@/lib/supabase";
+import { formatRpcErrorMessage, rpcCall } from "@/lib/supabase";
 import type {
   ImmediateQuestionFeedback,
   StudentAttemptResultResponse,
@@ -107,6 +107,7 @@ export function StudentActivityPage() {
   const [failedSave, setFailedSave] = useState<{ questionId: string; optionId: string } | null>(
     null,
   );
+  const [activityClosedByServer, setActivityClosedByServer] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [error, setError] = useState<string | null>(null);
@@ -116,12 +117,15 @@ export function StudentActivityPage() {
     setError(null);
     setResult(null);
     setSession(null);
+    setAnswers({});
+    setImmediateFeedback({});
     setCurrentIdx(0);
     setReviewFlags({});
     setSaveStatus("idle");
     saveStatusRef.current = "idle";
     setSaveError(null);
     setFailedSave(null);
+    setActivityClosedByServer(false);
     setShowConfirmModal(false);
 
     if (attemptId) {
@@ -130,7 +134,7 @@ export function StudentActivityPage() {
       })
         .then(setResult)
         .catch((err) => {
-          setError(err instanceof Error ? err.message : "Erro ao carregar resultado.");
+          setError(formatRpcErrorMessage(err, "Erro ao carregar resultado."));
         })
         .finally(() => setLoading(false));
       return;
@@ -143,11 +147,12 @@ export function StudentActivityPage() {
         .then((res) => {
           setSession(res);
           setAnswers(res.answers ?? {});
+          setImmediateFeedback(res.immediateFeedback ?? {});
           setReviewFlags(loadReviewFlags(res.attempt.id));
           setNowMs(Date.now());
         })
         .catch((err) => {
-          setError(err instanceof Error ? err.message : "Não foi possível iniciar a atividade.");
+          setError(formatRpcErrorMessage(err, "Não foi possível iniciar a atividade."));
         })
         .finally(() => setLoading(false));
     }
@@ -174,10 +179,14 @@ export function StudentActivityPage() {
     [session],
   );
 
+  const answersRef = useRef<Record<string, string>>({});
+  answersRef.current = answers;
+
   const persistAnswer = useCallback(
     async (questionId: string, optionId: string) => {
-      if (!session) return;
+      if (!session || activityClosedByServer) return;
 
+      const previousOptionId = answersRef.current[questionId];
       setAnswers((prev) => ({ ...prev, [questionId]: optionId }));
       saveStatusRef.current = "saving";
       setSaveStatus("saving");
@@ -198,23 +207,46 @@ export function StudentActivityPage() {
         saveStatusRef.current = "saved";
         setSaveStatus("saved");
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erro ao salvar resposta.";
+        const rawMessage = err instanceof Error ? err.message : "";
+        const isClosedError =
+          rawMessage.toUpperCase().includes("ACTIVITY_CLOSED") ||
+          (typeof err === "object" &&
+            err !== null &&
+            "code" in err &&
+            String((err as { code?: unknown }).code).toUpperCase() === "ACTIVITY_CLOSED");
+        const message = formatRpcErrorMessage(err, "Erro ao salvar resposta.");
         saveStatusRef.current = "error";
         setSaveStatus("error");
         setSaveError(message);
-        setFailedSave({ questionId, optionId });
+
+        if (isClosedError) {
+          setActivityClosedByServer(true);
+          setAnswers((prev) => {
+            const next = { ...prev };
+            if (previousOptionId !== undefined) {
+              next[questionId] = previousOptionId;
+            } else {
+              delete next[questionId];
+            }
+            return next;
+          });
+          setFailedSave(null);
+        } else {
+          setFailedSave({ questionId, optionId });
+        }
+
         showToast({ type: "error", message });
       }
     },
-    [session, showToast],
+    [activityClosedByServer, session, showToast],
   );
 
   const handleSelectOption = useCallback(
     (questionId: string, optionId: string) => {
-      if (!session || saveStatusRef.current === "saving") return;
+      if (!session || activityClosedByServer || saveStatusRef.current === "saving") return;
       void persistAnswer(questionId, optionId);
     },
-    [persistAnswer, session],
+    [activityClosedByServer, persistAnswer, session],
   );
 
   // Atalhos de teclado: ←/→ navegam, A–E / 1–5 selecionam alternativa, Escape fecha modal.
@@ -294,7 +326,7 @@ export function StudentActivityPage() {
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao finalizar tentativa.",
+        message: formatRpcErrorMessage(err, "Erro ao finalizar tentativa."),
       });
     } finally {
       setSubmitting(false);
@@ -341,28 +373,35 @@ export function StudentActivityPage() {
   }
 
   if (result) {
+    const passingGrade = result.passingGrade ?? 7;
+    const backAxisId = result.axisId ?? session?.activity.axisId;
+    const isPassingResult = result.attempt.score >= passingGrade;
+
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link
-            to={session ? `/aluno/eixos/${session.activity.axisId}` : "/aluno"}
+            to={backAxisId ? `/aluno/eixos/${backAxisId}` : "/aluno"}
             className="inline-flex items-center gap-1.5 text-sm font-medium text-amber-700 hover:underline"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            Voltar
+            {backAxisId ? "Voltar para o eixo" : "Voltar"}
           </Link>
-          <span className="text-xs text-slate-500">Tentativa #{result.attempt.attemptNumber}</span>
+          <span className="text-xs text-slate-500">
+            {result.activityTitle ? `${result.activityTitle} · ` : ""}
+            Tentativa #{result.attempt.attemptNumber}
+          </span>
         </div>
 
         <section className="animate-chamber-pop relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs">
-          {result.attempt.score >= 7 ? <CelebrationBurst /> : null}
+          {isPassingResult ? <CelebrationBurst /> : null}
           <div className="relative z-10">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Nota oficial (escala 0 a 10)
+              Nota oficial (escala 0 a 10 · corte {passingGrade.toFixed(1).replace(".", ",")})
             </p>
             <p
               className={`mt-2 text-4xl font-extrabold ${
-                result.attempt.score >= 7 ? "text-emerald-600" : "text-rose-600"
+                isPassingResult ? "text-emerald-600" : "text-rose-600"
               }`}
             >
               {result.attempt.score.toFixed(2).replace(".", ",")}
@@ -552,6 +591,20 @@ export function StudentActivityPage() {
         />
       </div>
 
+      {activityClosedByServer ? (
+        <Banner
+          variant="error"
+          title="Prazo encerrado para novas respostas"
+          message="O servidor encerrou o recebimento de novas alterações para esta atividade. Clique em Finalizar tentativa para enviar as respostas já salvas."
+        />
+      ) : timerInfo?.isExpired ? (
+        <Banner
+          variant="warning"
+          title="Prazo encerrado"
+          message="O horário limite desta atividade foi atingido. Finalize sua tentativa para enviar as respostas já salvas."
+        />
+      ) : null}
+
       {/* Status de salvamento */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs" aria-live="polite">
         <div className="flex items-center gap-2">
@@ -673,9 +726,9 @@ export function StudentActivityPage() {
               <button
                 key={option.id}
                 type="button"
-                disabled={saveStatus === "saving"}
+                disabled={saveStatus === "saving" || activityClosedByServer}
                 onClick={() => handleSelectOption(currentQuestion.id, option.id)}
-                className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm transition sm:text-base ${
+                className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-75 sm:text-base ${
                   isSelected
                     ? "border-amber-500 bg-amber-50 font-medium text-slate-900"
                     : "border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50"
@@ -789,7 +842,7 @@ export function StudentActivityPage() {
               </div>
             </div>
 
-            {saveStatus === "error" ? (
+            {saveStatus === "error" && !activityClosedByServer ? (
               <div className="mt-4">
                 <Banner
                   variant="error"

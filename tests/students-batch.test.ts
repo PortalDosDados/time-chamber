@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildStudentCredentialsCsv,
   formatStudentCredentialsText,
+  MAX_STUDENTS_BATCH,
   parseStudentsBatchInput,
   slugifyUsername,
 } from "@/lib/importers/students-batch";
@@ -43,5 +44,26 @@ describe("Cadastro de estudantes em lote", () => {
     expect(csv).toContain("Ana Clara;@ana.clara;482910");
 
     expect(formatStudentCredentialsText(created)).toBe("Ana Clara | @ana.clara | PIN: 482910");
+  });
+
+  it("valida o limite máximo de 200 estudantes por lote (MAX_STUDENTS_BATCH)", () => {
+    expect(MAX_STUDENTS_BATCH).toBe(200);
+
+    const exactLines = Array.from(
+      { length: MAX_STUDENTS_BATCH },
+      (_, idx) => `Estudante ${idx + 1}`,
+    ).join("\n");
+    const exactResult = parseStudentsBatchInput(exactLines);
+    expect(exactResult.items).toHaveLength(200);
+    expect(exactResult.issues).toHaveLength(0);
+
+    const overLines = Array.from(
+      { length: MAX_STUDENTS_BATCH + 1 },
+      (_, idx) => `Estudante ${idx + 1}`,
+    ).join("\n");
+    const overResult = parseStudentsBatchInput(overLines);
+    expect(overResult.items).toHaveLength(201);
+    expect(overResult.issues).toHaveLength(1);
+    expect(overResult.issues[0]).toContain("200");
   });
 });

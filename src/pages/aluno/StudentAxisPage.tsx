@@ -15,7 +15,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { Banner } from "@/components/Banner";
 import { EmptyState, LoadingState } from "@/components/LoadingState";
 import { useToast } from "@/contexts/ToastContext";
-import { rpcCall } from "@/lib/supabase";
+import { rpcCall, formatRpcErrorMessage } from "@/lib/supabase";
 import type {
   StudentAxisActivityItem,
   StudentAxisDetailResponse,
@@ -24,9 +24,16 @@ import type {
 } from "@/types/domain";
 
 function ActivityCard({ act }: { act: StudentAxisActivityItem }) {
+  const nowMs = Date.now();
   const attemptsDone = act.attempts.filter((a) => a.status === "SUBMITTED").length;
-  const reachedMax =
-    act.maxAttempts !== null && attemptsDone >= act.maxAttempts && !act.inProgressAttemptId;
+  const hasInProgress = Boolean(act.inProgressAttemptId);
+  const reachedMax = act.maxAttempts !== null && attemptsDone >= act.maxAttempts && !hasInProgress;
+  const isEmpty = act.questionCount === 0;
+  const startsAtMs = act.startsAt ? new Date(act.startsAt).getTime() : null;
+  const endsAtMs = act.endsAt ? new Date(act.endsAt).getTime() : null;
+  const isBeforeStart = startsAtMs !== null && !Number.isNaN(startsAtMs) && nowMs < startsAtMs;
+  const isAfterEnd = endsAtMs !== null && !Number.isNaN(endsAtMs) && nowMs > endsAtMs;
+  const reviewAttempts = act.attempts.filter((a) => a.status === "SUBMITTED" && a.canViewReview);
 
   return (
     <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -46,6 +53,13 @@ function ActivityCard({ act }: { act: StudentAxisActivityItem }) {
           {act.description ? (
             <p className="mt-1 text-xs text-slate-600">{act.description}</p>
           ) : null}
+          {act.startsAt || act.endsAt ? (
+            <p className="mt-1 text-[11px] text-slate-500">
+              {act.startsAt ? `Abre: ${new Date(act.startsAt).toLocaleString("pt-BR")}` : ""}
+              {act.startsAt && act.endsAt ? " · " : ""}
+              {act.endsAt ? `Prazo: ${new Date(act.endsAt).toLocaleString("pt-BR")}` : ""}
+            </p>
+          ) : null}
         </div>
 
         <div className="text-right">
@@ -63,32 +77,49 @@ function ActivityCard({ act }: { act: StudentAxisActivityItem }) {
           {act.maxAttempts !== null ? `/${act.maxAttempts}` : " (ilimitadas)"}
         </span>
 
-        <div className="flex flex-wrap gap-2">
-          {act.attempts
-            .filter((a) => a.status === "SUBMITTED" && a.canViewReview)
-            .slice(0, 1)
-            .map((a) => (
-              <Link
-                key={a.id}
-                to={`/aluno/tentativas/${a.id}`}
-                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Ver revisão
-              </Link>
-            ))}
+        <div className="flex flex-wrap items-center gap-2">
+          {reviewAttempts.map((a) => (
+            <Link
+              key={a.id}
+              to={`/aluno/tentativas/${a.id}`}
+              className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              {reviewAttempts.length > 1 ? `Ver revisão #${a.attemptNumber}` : "Ver revisão"}
+            </Link>
+          ))}
 
-          {!reachedMax ? (
+          {hasInProgress ? (
             <Link
               to={`/aluno/atividades/${act.id}`}
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
             >
               <PlayCircle className="h-4 w-4 text-amber-400" aria-hidden="true" />
-              {act.inProgressAttemptId ? "Retomar" : "Iniciar"}
+              Retomar
             </Link>
-          ) : (
+          ) : isEmpty ? (
+            <span className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-500">
+              Em preparação
+            </span>
+          ) : isBeforeStart ? (
+            <span className="rounded-xl bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">
+              Ainda não aberta
+            </span>
+          ) : isAfterEnd ? (
+            <span className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-500">
+              Prazo encerrado
+            </span>
+          ) : reachedMax ? (
             <span className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-500">
               Limite atingido
             </span>
+          ) : (
+            <Link
+              to={`/aluno/atividades/${act.id}`}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              <PlayCircle className="h-4 w-4 text-amber-400" aria-hidden="true" />
+              Iniciar
+            </Link>
           )}
         </div>
       </div>
@@ -126,7 +157,7 @@ export function StudentAxisPage() {
         setRanking(null);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar eixo de conhecimento.");
+      setError(formatRpcErrorMessage(err, "Erro ao carregar eixo de conhecimento."));
     } finally {
       setLoading(false);
     }
@@ -154,7 +185,7 @@ export function StudentAxisPage() {
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao atualizar preferência de ranking.",
+        message: formatRpcErrorMessage(err, "Erro ao atualizar preferência de ranking."),
       });
     } finally {
       setTogglingRanking(false);
@@ -175,7 +206,7 @@ export function StudentAxisPage() {
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Não foi possível sair do eixo.",
+        message: formatRpcErrorMessage(err, "Não foi possível sair do eixo."),
       });
     }
   };
@@ -199,26 +230,41 @@ export function StudentAxisPage() {
   const graded = detail.activities.filter((a) => a.mode === "GRADED");
   const practice = detail.activities.filter((a) => a.mode === "PRACTICE");
   const topicProgress = detail.topicProgress ?? [];
-  const rootTopics = topicProgress.filter((t) => !t.parentTopicId);
+  const topicById = new Map<string, StudentTopicProgressItem>();
+  for (const topic of topicProgress) {
+    topicById.set(topic.topicId, topic);
+  }
+  const rootTopics = topicProgress.filter(
+    (t) => !t.parentTopicId || t.parentTopicId === t.topicId || !topicById.has(t.parentTopicId),
+  );
   const subTopicsByParent = new Map<string, StudentTopicProgressItem[]>();
   for (const topic of topicProgress) {
-    if (topic.parentTopicId) {
+    if (
+      topic.parentTopicId &&
+      topic.parentTopicId !== topic.topicId &&
+      topicById.has(topic.parentTopicId)
+    ) {
       const list = subTopicsByParent.get(topic.parentTopicId) ?? [];
       list.push(topic);
       subTopicsByParent.set(topic.parentTopicId, list);
     }
   }
   const orderedTopics: Array<{ item: StudentTopicProgressItem; depth: number }> = [];
-  for (const root of rootTopics) {
-    orderedTopics.push({ item: root, depth: 0 });
-    for (const child of subTopicsByParent.get(root.topicId) ?? []) {
-      orderedTopics.push({ item: child, depth: 1 });
+  const visitedTopicIds = new Set<string>();
+  const visitTopicNode = (node: StudentTopicProgressItem, depth: number) => {
+    if (visitedTopicIds.has(node.topicId)) return;
+    visitedTopicIds.add(node.topicId);
+    orderedTopics.push({ item: node, depth });
+    for (const child of subTopicsByParent.get(node.topicId) ?? []) {
+      visitTopicNode(child, depth + 1);
     }
+  };
+  for (const root of rootTopics) {
+    visitTopicNode(root, 0);
   }
-  const insertedIds = new Set(orderedTopics.map((t) => t.item.topicId));
   for (const orphan of topicProgress) {
-    if (!insertedIds.has(orphan.topicId)) {
-      orderedTopics.push({ item: orphan, depth: 0 });
+    if (!visitedTopicIds.has(orphan.topicId)) {
+      visitTopicNode(orphan, 0);
     }
   }
 
@@ -430,7 +476,8 @@ export function StudentAxisPage() {
                   </div>
 
                   <div
-                    className={`min-w-0 flex-1 ${depth > 0 ? "pl-3" : ""} ${!isLast ? "pb-4" : "pb-1"}`}
+                    style={depth > 0 ? { paddingLeft: `${Math.min(depth, 5) * 12}px` } : undefined}
+                    className={`min-w-0 flex-1 ${!isLast ? "pb-4" : "pb-1"}`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-semibold text-slate-800">

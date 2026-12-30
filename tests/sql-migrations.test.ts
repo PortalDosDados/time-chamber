@@ -137,6 +137,7 @@ describe("Migrations e RPCs SQL do Supabase — invariantes", () => {
       "admin_create_students_batch",
       "admin_list_students",
       "admin_toggle_student_active",
+      "admin_update_student",
       "admin_delete_student",
       "admin_list_questions",
       "admin_upsert_question",
@@ -163,5 +164,50 @@ describe("Migrations e RPCs SQL do Supabase — invariantes", () => {
       expect(idx).toBeGreaterThan(lastPos);
       lastPos = idx;
     }
+  });
+
+  it("reforça invariantes de prazo, feedback imediato privado, revisão sem XP vazio, boletim oficial e edição de estudante", () => {
+    const getFunctionBody = (fnName: string): string => {
+      const startIdx = domainRpcsSql.indexOf(`CREATE OR REPLACE FUNCTION public.${fnName}`);
+      expect(startIdx).toBeGreaterThan(-1);
+      const endIdx = domainRpcsSql.indexOf("$fn$;", startIdx);
+      expect(endIdx).toBeGreaterThan(startIdx);
+      return domainRpcsSql.slice(startIdx, endIdx);
+    };
+
+    const saveAnswerBody = getFunctionBody("student_save_answer");
+    expect(saveAnswerBody).toContain("v_activity.ends_at");
+    expect(saveAnswerBody).toContain("ACTIVITY_CLOSED");
+
+    const immediateFnBody = getFunctionBody("private_get_attempt_immediate_feedback");
+    expect(immediateFnBody).toContain("SECURITY DEFINER");
+    expect(immediateFnBody).toContain("v_mode <> 'PRACTICE'");
+    expect(immediateFnBody).toContain("v_feedback_policy <> 'IMMEDIATE'");
+    expect(domainRpcsSql).toContain(
+      "REVOKE ALL ON FUNCTION public.private_get_attempt_immediate_feedback(UUID) FROM PUBLIC;",
+    );
+
+    const completeReviewBody = getFunctionBody("student_complete_review_session");
+    expect(completeReviewBody).toContain("v_answered_count > 0");
+    expect(completeReviewBody).toContain("v_xp_earned := 0;");
+
+    const gamificationBody = getFunctionBody("private_compute_student_gamification");
+    expect(gamificationBody).toContain("FROM public.review_answers");
+    const studyDaysMatch = gamificationBody.match(
+      /WITH study_days AS \(([\s\S]*?)\),\s*numbered AS/,
+    );
+    expect(studyDaysMatch).not.toBeNull();
+    expect(studyDaysMatch?.[1]).toContain("public.review_answers");
+
+    const axisXpBody = getFunctionBody("private_compute_axis_xp");
+    expect(axisXpBody).toContain("FROM public.review_answers");
+
+    const reportsBody = getFunctionBody("admin_get_reports");
+    expect(reportsBody).toContain("a.published = TRUE");
+    expect(reportsBody).toContain("FROM public.review_answers");
+
+    expect(domainRpcsSql).toContain(
+      "GRANT EXECUTE ON FUNCTION public.admin_update_student(TEXT, UUID, TEXT) TO anon, authenticated;",
+    );
   });
 });

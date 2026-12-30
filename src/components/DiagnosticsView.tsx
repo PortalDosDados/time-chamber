@@ -1,4 +1,5 @@
 import { AlertTriangle, Layers } from "lucide-react";
+import type { ReactNode } from "react";
 import type { DiagnosticsReport, TopicDiagnosticItem } from "@/lib/diagnostics";
 import type { TrafficLight } from "@/types/domain";
 
@@ -20,9 +21,18 @@ const LIGHT_META: Record<TrafficLight, { badge: string; bar: string; label: stri
   },
 };
 
-function TopicTreeBranch({ item, depth = 0 }: { item: TopicDiagnosticItem; depth?: number }) {
+function TopicTreeBranch({
+  item,
+  depth = 0,
+  renderTopicAction,
+}: {
+  item: TopicDiagnosticItem;
+  depth?: number;
+  renderTopicAction?: (item: TopicDiagnosticItem) => ReactNode;
+}) {
   const style = LIGHT_META[item.trafficLight];
   const hasData = item.total > 0;
+  const action = renderTopicAction?.(item);
 
   return (
     <div className={depth > 0 ? "mt-2 border-l-2 border-slate-200 pl-3 sm:pl-4" : ""}>
@@ -41,17 +51,20 @@ function TopicTreeBranch({ item, depth = 0 }: { item: TopicDiagnosticItem; depth
                 : "Sem respostas registradas ainda"}
             </p>
           </div>
-          {hasData ? (
-            <span
-              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${style.badge}`}
-            >
-              {item.accuracyPct.toFixed(0)}%
-            </span>
-          ) : (
-            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-500">
-              —
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {hasData ? (
+              <span
+                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${style.badge}`}
+              >
+                {item.accuracyPct.toFixed(0)}%
+              </span>
+            ) : (
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-500">
+                —
+              </span>
+            )}
+            {action}
+          </div>
         </div>
         {hasData ? (
           <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100">
@@ -63,14 +76,27 @@ function TopicTreeBranch({ item, depth = 0 }: { item: TopicDiagnosticItem; depth
         ) : null}
       </div>
       {item.children.map((child) => (
-        <TopicTreeBranch key={child.id} item={child} depth={depth + 1} />
+        <TopicTreeBranch
+          key={child.id}
+          item={child}
+          depth={depth + 1}
+          renderTopicAction={renderTopicAction}
+        />
       ))}
     </div>
   );
 }
 
-export function DiagnosticsView({ report }: { report: DiagnosticsReport }) {
+export function DiagnosticsView({
+  report,
+  renderTopicAction,
+}: {
+  report: DiagnosticsReport;
+  renderTopicAction?: (item: TopicDiagnosticItem) => ReactNode;
+}) {
   const overallStyle = LIGHT_META[report.overallTrafficLight];
+  const visibleRanking = report.difficultyRanking.slice(0, 10);
+  const totalRankingCount = report.difficultyRanking.length;
 
   return (
     <div className="space-y-6">
@@ -118,20 +144,28 @@ export function DiagnosticsView({ report }: { report: DiagnosticsReport }) {
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-        <div className="flex items-center gap-2">
-          <AlertTriangle className="h-5 w-5 text-amber-600" aria-hidden="true" />
-          <h3 className="text-base font-semibold text-slate-900">
-            Ranking de dificuldades (do menor ao maior aproveitamento)
-          </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-5 w-5 text-amber-600" aria-hidden="true" />
+            <h3 className="text-base font-semibold text-slate-900">
+              Ranking de dificuldades (do menor ao maior aproveitamento)
+            </h3>
+          </div>
+          {totalRankingCount > 10 ? (
+            <span className="text-xs font-medium text-slate-500">
+              Mostrando os 10 tópicos prioritários de {totalRankingCount}
+            </span>
+          ) : null}
         </div>
-        {report.difficultyRanking.length === 0 ? (
+        {totalRankingCount === 0 ? (
           <p className="mt-3 text-sm text-slate-500">
             Ainda não há respostas suficientes vinculadas a assuntos.
           </p>
         ) : (
           <div className="mt-4 space-y-2.5">
-            {report.difficultyRanking.slice(0, 10).map((item, idx) => {
+            {visibleRanking.map((item, idx) => {
               const style = LIGHT_META[item.trafficLight];
+              const action = renderTopicAction?.(item);
               return (
                 <div
                   key={item.id}
@@ -151,11 +185,14 @@ export function DiagnosticsView({ report }: { report: DiagnosticsReport }) {
                       </p>
                     </div>
                   </div>
-                  <span
-                    className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${style.badge}`}
-                  >
-                    {item.accuracyPct.toFixed(1)}%
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${style.badge}`}
+                    >
+                      {item.accuracyPct.toFixed(1)}%
+                    </span>
+                    {action}
+                  </div>
                 </div>
               );
             })}
@@ -175,7 +212,7 @@ export function DiagnosticsView({ report }: { report: DiagnosticsReport }) {
         ) : (
           <div className="mt-4 space-y-3">
             {report.topicTree.map((root) => (
-              <TopicTreeBranch key={root.id} item={root} />
+              <TopicTreeBranch key={root.id} item={root} renderTopicAction={renderTopicAction} />
             ))}
           </div>
         )}

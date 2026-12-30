@@ -143,4 +143,27 @@ describe("Frontend — LoginPage (sem auto-cadastro) e MarkdownContent", () => {
       expect(screen.getByText(/Não foi possível conectar ao servidor/i)).toBeTruthy();
     });
   });
+
+  it("exibe alerta específico quando login retorna RATE_LIMITED", async () => {
+    mockRpcCall.mockRejectedValueOnce(
+      new Error("RATE_LIMITED: Muitas tentativas. Aguarde alguns minutos."),
+    );
+
+    renderLogin();
+
+    fireEvent.change(screen.getByLabelText(/Nome de Usuário/i), {
+      target: { value: "ana.clara" },
+    });
+    fireEvent.change(screen.getByLabelText(/PIN de Acesso/i), {
+      target: { value: "9999" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Entrar na Sala do Templo/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Acesso temporariamente bloqueado")).toBeTruthy();
+      expect(
+        screen.getByText(/Muitas tentativas incorretas\. Aguarde alguns minutos/i),
+      ).toBeTruthy();
+    });
+  });
 });

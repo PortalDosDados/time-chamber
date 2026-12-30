@@ -983,4 +983,407 @@ describe("Fluxos E2E do Estudante", () => {
       expect(screen.getByText("+35 XP")).toBeTruthy();
     });
   });
+
+  it("respeita janela startsAt/endsAt/questionCount, exibe múltiplas revisões e renderiza trilha com 3+ níveis", async () => {
+    window.localStorage.setItem("sala_do_templo_session_token", "student-token");
+    const futureIso = new Date(Date.now() + 86_400_000).toISOString();
+    const pastIso = new Date(Date.now() - 86_400_000).toISOString();
+
+    mockRpcCall.mockImplementation(async (fnName: string) => {
+      if (fnName === "auth_me") return { user: STUDENT_USER };
+      if (fnName === "student_get_axis_ranking") {
+        return { showInRanking: false, weekly: [], allTime: [] };
+      }
+      if (fnName === "student_get_axis_detail") {
+        return {
+          axis: {
+            id: "ax-1",
+            code: "LOG-01",
+            name: "Lógica de Programação",
+            description: null,
+            passingGrade: 7,
+            average: 7.5,
+            isPassing: true,
+          },
+          showInRanking: false,
+          weakQuestionsCount: 0,
+          topicProgress: [
+            {
+              topicId: "t-root",
+              parentTopicId: null,
+              code: "1",
+              name: "Raiz",
+              orderIndex: 1,
+              officialTotal: 4,
+              officialCorrect: 3,
+              officialAccuracyPct: 75,
+              reviewTotal: 0,
+              reviewCorrect: 0,
+            },
+            {
+              topicId: "t-child",
+              parentTopicId: "t-root",
+              code: "1.1",
+              name: "Filho",
+              orderIndex: 2,
+              officialTotal: 2,
+              officialCorrect: 1,
+              officialAccuracyPct: 50,
+              reviewTotal: 0,
+              reviewCorrect: 0,
+            },
+            {
+              topicId: "t-grandchild",
+              parentTopicId: "t-child",
+              code: "1.1.1",
+              name: "Neto",
+              orderIndex: 3,
+              officialTotal: 1,
+              officialCorrect: 1,
+              officialAccuracyPct: 100,
+              reviewTotal: 0,
+              reviewCorrect: 0,
+            },
+            {
+              topicId: "t-great",
+              parentTopicId: "t-grandchild",
+              code: "1.1.1.1",
+              name: "Bisneto",
+              orderIndex: 4,
+              officialTotal: 1,
+              officialCorrect: 0,
+              officialAccuracyPct: 0,
+              reviewTotal: 0,
+              reviewCorrect: 0,
+            },
+          ],
+          activities: [
+            {
+              id: "act-future",
+              title: "Prova Futura",
+              description: null,
+              mode: "GRADED",
+              maxAttempts: 1,
+              startsAt: futureIso,
+              endsAt: null,
+              gradePolicy: "HIGHEST",
+              feedbackPolicy: "AFTER_SUBMIT",
+              questionCount: 4,
+              resolvedGrade: null,
+              inProgressAttemptId: null,
+              attempts: [],
+            },
+            {
+              id: "act-closed",
+              title: "Prova Encerrada",
+              description: null,
+              mode: "GRADED",
+              maxAttempts: 3,
+              startsAt: null,
+              endsAt: pastIso,
+              gradePolicy: "HIGHEST",
+              feedbackPolicy: "AFTER_SUBMIT",
+              questionCount: 4,
+              resolvedGrade: 7.5,
+              inProgressAttemptId: null,
+              attempts: [
+                {
+                  id: "att-2",
+                  attemptNumber: 2,
+                  status: "SUBMITTED",
+                  score: 7.5,
+                  startedAt: pastIso,
+                  submittedAt: pastIso,
+                  canViewReview: true,
+                },
+                {
+                  id: "att-1",
+                  attemptNumber: 1,
+                  status: "SUBMITTED",
+                  score: 6.0,
+                  startedAt: pastIso,
+                  submittedAt: pastIso,
+                  canViewReview: true,
+                },
+              ],
+            },
+            {
+              id: "act-empty",
+              title: "Lista Vazia",
+              description: null,
+              mode: "PRACTICE",
+              maxAttempts: null,
+              startsAt: null,
+              endsAt: null,
+              gradePolicy: "HIGHEST",
+              feedbackPolicy: "IMMEDIATE",
+              questionCount: 0,
+              resolvedGrade: null,
+              inProgressAttemptId: null,
+              attempts: [],
+            },
+          ],
+        };
+      }
+      throw new Error(`RPC inesperada: ${fnName}`);
+    });
+
+    renderStudentApp(["/aluno/eixos/ax-1"]);
+
+    await waitFor(() => {
+      expect(screen.getByText("Ainda não aberta")).toBeTruthy();
+      expect(screen.getByText("Prazo encerrado")).toBeTruthy();
+      expect(screen.getByText("Em preparação")).toBeTruthy();
+      expect(screen.queryByRole("link", { name: /^Iniciar$/i })).toBeNull();
+      expect(screen.getByRole("link", { name: "Ver revisão #2" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Ver revisão #1" })).toBeTruthy();
+    });
+
+    const trailText =
+      screen.getByText(/Trilha de Domínio por Tópico/i).closest("section")?.textContent ?? "";
+    expect(trailText.indexOf("1 — Raiz")).toBeGreaterThan(-1);
+    expect(trailText.indexOf("1.1 — Filho")).toBeGreaterThan(trailText.indexOf("1 — Raiz"));
+    expect(trailText.indexOf("1.1.1 — Neto")).toBeGreaterThan(trailText.indexOf("1.1 — Filho"));
+    expect(trailText.indexOf("1.1.1.1 — Bisneto")).toBeGreaterThan(
+      trailText.indexOf("1.1.1 — Neto"),
+    );
+  });
+
+  it("restaura immediateFeedback ao retomar, trata ACTIVITY_CLOSED mantendo finalizar ativo e usa passingGrade real no resultado", async () => {
+    window.localStorage.setItem("sala_do_templo_session_token", "student-token");
+
+    mockRpcCall.mockImplementation(async (fnName: string) => {
+      if (fnName === "auth_me") return { user: STUDENT_USER };
+      if (fnName === "student_start_attempt") {
+        return {
+          attempt: {
+            id: "att-resume",
+            activityId: "act-resume",
+            attemptNumber: 1,
+            status: "IN_PROGRESS",
+            startedAt: new Date(Date.now() - 30_000).toISOString(),
+          },
+          activity: {
+            id: "act-resume",
+            axisId: "ax-1",
+            title: "Treino Retomado",
+            description: null,
+            mode: "PRACTICE",
+            feedbackPolicy: "IMMEDIATE",
+            endsAt: null,
+          },
+          questions: [
+            {
+              id: "q-1",
+              type: "TRUE_FALSE",
+              promptMarkdown: "Questão já respondida",
+              imageUrl: null,
+              options: [
+                { id: "o-1a", text: "Verdadeiro" },
+                { id: "o-1b", text: "Falso" },
+              ],
+            },
+            {
+              id: "q-2",
+              type: "TRUE_FALSE",
+              promptMarkdown: "Questão aberta",
+              imageUrl: null,
+              options: [
+                { id: "o-2a", text: "Verdadeiro" },
+                { id: "o-2b", text: "Falso" },
+              ],
+            },
+          ],
+          answers: { "q-1": "o-1a" },
+          immediateFeedback: {
+            "q-1": {
+              isCorrect: true,
+              correctOptionId: "o-1a",
+              explanationMarkdown: "Explicação restaurada da Q1.",
+            },
+          },
+        };
+      }
+      if (fnName === "student_save_answer") {
+        throw new Error("ACTIVITY_CLOSED: O prazo desta atividade já foi encerrado.");
+      }
+      if (fnName === "student_get_attempt_result") {
+        return {
+          attempt: {
+            id: "att-custom",
+            activityId: "act-custom",
+            attemptNumber: 2,
+            status: "SUBMITTED",
+            score: 7.5,
+            submittedAt: "2026-12-06T12:00:00Z",
+          },
+          axisId: "ax-custom",
+          activityTitle: "Avaliação com Corte 8",
+          passingGrade: 8,
+          correctCount: 3,
+          totalCount: 4,
+          feedbackVisible: false,
+          feedbackPolicy: "AFTER_DEADLINE",
+          endsAt: "2026-12-31T23:59:00Z",
+          review: null,
+        };
+      }
+      throw new Error(`RPC inesperada: ${fnName}`);
+    });
+
+    const first = renderStudentApp(["/aluno/atividades/act-resume"]);
+
+    await waitFor(() => {
+      expect(screen.getByText("Resposta correta!")).toBeTruthy();
+      expect(screen.getByText("Explicação restaurada da Q1.")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Próxima/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Questão aberta")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Verdadeiro/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Prazo encerrado para novas respostas")).toBeTruthy();
+      expect(
+        (screen.getByRole("button", { name: /Verdadeiro/i }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+      expect(
+        (screen.getByRole("button", { name: /Finalizar tentativa/i }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+
+    first.unmount();
+
+    renderStudentApp(["/aluno/tentativas/att-custom"]);
+    await waitFor(() => {
+      expect(screen.getByText(/Avaliação com Corte 8/i)).toBeTruthy();
+      expect(screen.getByText(/corte 8,0/i)).toBeTruthy();
+      const scoreEl = screen.getByText("7,50");
+      expect(scoreEl.className).toContain("text-rose-600");
+      const backLink = screen.getByRole("link", { name: /Voltar para o eixo/i });
+      expect(backLink.getAttribute("href")).toBe("/aluno/eixos/ax-custom");
+    });
+  });
+
+  it("limpa erro ao trocar eixo no diagnóstico, oferece atalho de revisão e avisa ao encerrar revisão com 0 respostas", async () => {
+    window.localStorage.setItem("sala_do_templo_session_token", "student-token");
+
+    mockRpcCall.mockImplementation(async (fnName: string, params?: Record<string, unknown>) => {
+      if (fnName === "auth_me") return { user: STUDENT_USER };
+      if (fnName === "student_get_diagnostics") {
+        if (params?.p_axis_id === "ax-2") {
+          throw new Error("Erro simulado ao filtrar eixo 2.");
+        }
+        return {
+          axes: [
+            { id: "ax-1", code: "LOG-01", name: "Lógica", passingGrade: 7 },
+            { id: "ax-2", code: "RED-01", name: "Redes", passingGrade: 7 },
+          ],
+          topics: [
+            {
+              id: "t-1",
+              axisId: "ax-1",
+              parentTopicId: null,
+              code: "1",
+              name: "Ponteiros",
+              orderIndex: 1,
+            },
+          ],
+          answers: [
+            {
+              questionId: "q-1",
+              axisId: "ax-1",
+              isCorrect: false,
+              topicIds: ["t-1"],
+            },
+          ],
+        };
+      }
+      if (fnName === "student_start_review_session") {
+        return {
+          session: {
+            id: "rev-zero",
+            axisId: "ax-1",
+            status: "IN_PROGRESS",
+            questionCount: 2,
+            startedAt: "2026-12-06T12:00:00Z",
+          },
+          questions: [
+            {
+              id: "rq-1",
+              type: "TRUE_FALSE",
+              promptMarkdown: "Questão de revisão 1",
+              imageUrl: null,
+              topicNames: ["Ponteiros"],
+              options: [
+                { id: "o-1", text: "Verdadeiro" },
+                { id: "o-2", text: "Falso" },
+              ],
+            },
+          ],
+        };
+      }
+      if (fnName === "student_complete_review_session") {
+        return {
+          sessionId: "rev-zero",
+          status: "COMPLETED",
+          answeredCount: 0,
+          questionCount: 2,
+          correctCount: 0,
+          xpEarned: 0,
+        };
+      }
+      throw new Error(`RPC inesperada: ${fnName}`);
+    });
+
+    renderStudentApp(["/aluno/desempenho"]);
+
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: /Iniciar Revisão Guiada/i })).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Filtrar diagnóstico por eixo/i), {
+      target: { value: "ax-2" },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Erro simulado ao filtrar eixo 2\./i)).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Filtrar diagnóstico por eixo/i), {
+      target: { value: "ax-1" },
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Erro simulado ao filtrar eixo 2\./i)).toBeNull();
+      expect(
+        screen.getByRole("link", { name: /Iniciar Revisão Guiada/i }).getAttribute("href"),
+      ).toBe("/aluno/eixos/ax-1/revisao?limit=5");
+    });
+
+    fireEvent.click(screen.getByRole("link", { name: /Iniciar Revisão Guiada/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Questão de revisão 1")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Encerrar \(0\/1\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect(screen.getByText(/Encerrar sem respostas\?/i)).toBeTruthy();
+      expect(screen.getByText(/não concederá XP/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Encerrar mesmo assim/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Revisão Guiada Encerrada/i)).toBeTruthy();
+      expect(screen.getByText("+0 XP")).toBeTruthy();
+    });
+  });
 });

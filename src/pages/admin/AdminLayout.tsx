@@ -11,12 +11,13 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { z } from "zod";
 import { Banner } from "@/components/Banner";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
+import { formatRpcErrorMessage } from "@/lib/supabase";
 
 const NAV_ITEMS = [
   { to: "/admin", label: "Visão Geral", icon: LayoutDashboard },
@@ -59,6 +60,17 @@ export function AdminLayout() {
   const [pinError, setPinError] = useState<string | null>(null);
   const [pinSaving, setPinSaving] = useState(false);
 
+  useEffect(() => {
+    if (!pinModalOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPinModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [pinModalOpen]);
+
   const handleLogout = async () => {
     if (!window.confirm("Deseja realmente sair da sua conta?")) return;
     await logout();
@@ -87,7 +99,7 @@ export function AdminLayout() {
       setNewPin("");
       setConfirmPin("");
     } catch (err) {
-      setPinError(err instanceof Error ? err.message : "Erro ao atualizar PIN.");
+      setPinError(formatRpcErrorMessage(err, "Erro ao atualizar PIN."));
     } finally {
       setPinSaving(false);
     }
@@ -210,11 +222,19 @@ export function AdminLayout() {
 
       {pinModalOpen ? (
         <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 px-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-pin-modal-title"
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+          >
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-slate-900">Alterar PIN do Administrador</h2>
+              <h2 id="admin-pin-modal-title" className="text-lg font-bold text-slate-900">
+                Alterar PIN do Administrador
+              </h2>
               <button
                 type="button"
+                aria-label="Fechar"
                 onClick={() => setPinModalOpen(false)}
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
@@ -224,8 +244,14 @@ export function AdminLayout() {
             {pinError ? <Banner variant="error" message={pinError} className="mt-4" /> : null}
             <form onSubmit={handleChangePin} className="mt-4 space-y-3">
               <div>
-                <label className="block text-sm font-medium text-slate-700">PIN atual</label>
+                <label
+                  htmlFor="admin-current-pin"
+                  className="block text-sm font-medium text-slate-700"
+                >
+                  PIN atual
+                </label>
                 <input
+                  id="admin-current-pin"
                   type="password"
                   value={currentPin}
                   onChange={(e) => setCurrentPin(e.target.value)}
@@ -233,8 +259,11 @@ export function AdminLayout() {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700">Novo PIN</label>
+                <label htmlFor="admin-new-pin" className="block text-sm font-medium text-slate-700">
+                  Novo PIN
+                </label>
                 <input
+                  id="admin-new-pin"
                   type="password"
                   value={newPin}
                   onChange={(e) => setNewPin(e.target.value)}
@@ -242,10 +271,14 @@ export function AdminLayout() {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700">
+                <label
+                  htmlFor="admin-confirm-pin"
+                  className="block text-sm font-medium text-slate-700"
+                >
                   Confirmar novo PIN
                 </label>
                 <input
+                  id="admin-confirm-pin"
                   type="password"
                   value={confirmPin}
                   onChange={(e) => setConfirmPin(e.target.value)}

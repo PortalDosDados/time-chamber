@@ -55,7 +55,7 @@ function formatAuthError(err: unknown): AuthErrorAlert {
     };
   }
 
-  if (/\b(TOO_MANY_ATTEMPTS|ACCOUNT_LOCKED|LOCKED|RATE_LIMIT)\b/i.test(rawMessage)) {
+  if (/\b(TOO_MANY_ATTEMPTS|ACCOUNT_LOCKED|LOCKED|RATE_LIMIT|RATE_LIMITED)\b/i.test(rawMessage)) {
     return {
       title: "Acesso temporariamente bloqueado",
       message: "Muitas tentativas incorretas. Aguarde alguns minutos e tente novamente.",

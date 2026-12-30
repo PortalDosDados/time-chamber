@@ -1,4 +1,15 @@
-import { Copy, Download, Flame, KeyRound, Search, Trash2, UserPlus, Users, X } from "lucide-react";
+import {
+  Copy,
+  Download,
+  Flame,
+  KeyRound,
+  Pencil,
+  Search,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { z } from "zod";
 import { Banner } from "@/components/Banner";
@@ -6,14 +17,16 @@ import { EmptyState, LoadingState } from "@/components/LoadingState";
 import { useToast } from "@/contexts/ToastContext";
 import { formatRelativeStudyDate } from "@/lib/gamification";
 import {
+  MAX_STUDENTS_BATCH,
   exportStudentCredentialsCsv,
   formatStudentCredentialsText,
   parseStudentsBatchInput,
 } from "@/lib/importers/students-batch";
-import { rpcCall } from "@/lib/supabase";
+import { formatRpcErrorMessage, rpcCall } from "@/lib/supabase";
 import type {
   AdminCreateStudentsBatchResponse,
   AdminStudentSummary,
+  AdminStudentUpdateResult,
   StudentPinResetResult,
 } from "@/types/domain";
 
@@ -56,6 +69,9 @@ export function AdminStudentsPage() {
   const [batchResult, setBatchResult] = useState<AdminCreateStudentsBatchResponse | null>(null);
 
   const [credentialBanner, setCredentialBanner] = useState<StudentPinResetResult | null>(null);
+  const [editingStudent, setEditingStudent] = useState<AdminStudentSummary | null>(null);
+  const [editDisplayName, setEditDisplayName] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -64,7 +80,7 @@ export function AdminStudentsPage() {
       const studentList = await rpcCall<AdminStudentSummary[]>("admin_list_students");
       setStudents(studentList);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar estudantes.");
+      setError(formatRpcErrorMessage(err, "Erro ao carregar estudantes."));
     } finally {
       setLoading(false);
     }
@@ -73,6 +89,17 @@ export function AdminStudentsPage() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!editingStudent) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setEditingStudent(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [editingStudent]);
 
   const filteredStudents = useMemo(() => {
     const query = searchTerm.trim().toLowerCase();
@@ -107,6 +134,14 @@ export function AdminStudentsPage() {
       return;
     }
 
+    if (batchParsed.items.length > MAX_STUDENTS_BATCH) {
+      showToast({
+        type: "error",
+        message: `O lote excede o limite de ${MAX_STUDENTS_BATCH} estudantes por envio.`,
+      });
+      return;
+    }
+
     setBatchSaving(true);
     try {
       const res = await rpcCall<AdminCreateStudentsBatchResponse>("admin_create_students_batch", {
@@ -130,10 +165,20 @@ export function AdminStudentsPage() {
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao cadastrar estudantes em lote.",
+        message: formatRpcErrorMessage(err, "Erro ao cadastrar estudantes em lote."),
       });
     } finally {
       setBatchSaving(false);
+    }
+  };
+
+  const handleCopySingleCredential = async () => {
+    if (!credentialBanner) return;
+    try {
+      await navigator.clipboard.writeText(formatStudentCredentialsText([credentialBanner]));
+      showToast({ type: "success", message: "Credencial copiada para a área de transferência." });
+    } catch {
+      showToast({ type: "error", message: "Não foi possível copiar automaticamente." });
     }
   };
 
@@ -183,13 +228,49 @@ export function AdminStudentsPage() {
     } catch (err) {
       showToast({
         type: "error",
-        message:
-          err instanceof Error
-            ? err.message.replace(/^[A-Z_]+:\s*/u, "")
-            : "Erro ao cadastrar estudante.",
+        message: formatRpcErrorMessage(err, "Erro ao cadastrar estudante."),
       });
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleOpenEditStudent = (student: AdminStudentSummary) => {
+    setEditingStudent(student);
+    setEditDisplayName(student.displayName);
+  };
+
+  const handleUpdateStudent = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!editingStudent) return;
+    const trimmed = editDisplayName.trim();
+    if (trimmed.length < 2) {
+      showToast({
+        type: "error",
+        message: "Informe o nome ou apelido (mínimo 2 caracteres).",
+      });
+      return;
+    }
+
+    setEditSaving(true);
+    try {
+      const updated = await rpcCall<AdminStudentUpdateResult>("admin_update_student", {
+        p_student_id: editingStudent.id,
+        p_display_name: trimmed,
+      });
+      showToast({
+        type: "success",
+        message: `Nome de @${updated.username} atualizado.`,
+      });
+      setEditingStudent(null);
+      await loadData();
+    } catch (err) {
+      showToast({
+        type: "error",
+        message: formatRpcErrorMessage(err, "Erro ao atualizar estudante."),
+      });
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -203,7 +284,7 @@ export function AdminStudentsPage() {
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao redefinir PIN.",
+        message: formatRpcErrorMessage(err, "Erro ao redefinir PIN."),
       });
     }
   };
@@ -222,7 +303,7 @@ export function AdminStudentsPage() {
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao atualizar status.",
+        message: formatRpcErrorMessage(err, "Erro ao atualizar status."),
       });
     }
   };
@@ -233,12 +314,15 @@ export function AdminStudentsPage() {
     }
     try {
       await rpcCall("admin_delete_student", { p_student_id: student.id });
+      if (editingStudent?.id === student.id) {
+        setEditingStudent(null);
+      }
       showToast({ type: "success", message: "Estudante removido." });
       await loadData();
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao excluir estudante.",
+        message: formatRpcErrorMessage(err, "Erro ao excluir estudante."),
       });
     }
   };
@@ -274,7 +358,8 @@ export function AdminStudentsPage() {
               </h2>
               <p className="text-xs text-slate-600">
                 Cole 1 nome por linha ou CSV (<code>Nome;usuario;pin</code>). Usuário e PIN em
-                branco são gerados automaticamente.
+                branco são gerados automaticamente (máximo de {MAX_STUDENTS_BATCH} estudantes por
+                envio).
               </p>
             </div>
             <label className="cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
@@ -301,12 +386,21 @@ export function AdminStudentsPage() {
           ) : null}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-600">
-              {batchParsed.items.length} estudante(s) pronto(s) para cadastro
+            <span
+              className={`text-xs font-medium ${
+                batchParsed.items.length > MAX_STUDENTS_BATCH ? "text-rose-700" : "text-slate-600"
+              }`}
+            >
+              {batchParsed.items.length} de {MAX_STUDENTS_BATCH} estudante(s) pronto(s) para
+              cadastro
             </span>
             <button
               type="button"
-              disabled={batchSaving || batchParsed.items.length === 0}
+              disabled={
+                batchSaving ||
+                batchParsed.items.length === 0 ||
+                batchParsed.items.length > MAX_STUDENTS_BATCH
+              }
               onClick={() => void handleBatchCreate()}
               className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
             >
@@ -403,7 +497,21 @@ export function AdminStudentsPage() {
         <Banner
           variant="info"
           title={`Credenciais de acesso para ${credentialBanner.displayName}`}
-          message={`Usuário: @${credentialBanner.username} | PIN: ${credentialBanner.tempPin}`}
+          message={
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                Usuário: @{credentialBanner.username} | PIN: {credentialBanner.tempPin}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCopySingleCredential()}
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1 text-xs font-semibold text-sky-900 hover:bg-sky-100"
+              >
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                Copiar credenciais
+              </button>
+            </div>
+          }
           onClose={() => setCredentialBanner(null)}
         />
       ) : null}
@@ -488,11 +596,26 @@ export function AdminStudentsPage() {
 
       {loading ? (
         <LoadingState message="Carregando estudantes..." />
-      ) : filteredStudents.length === 0 ? (
+      ) : students.length === 0 ? (
         <EmptyState
           icon={Users}
           title="Nenhum estudante cadastrado"
           description="Use o formulário acima para criar a conta do estudante e gerar seu PIN inicial."
+        />
+      ) : filteredStudents.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="Nenhum estudante encontrado para o filtro aplicado."
+          description="Tente outro nome ou @usuário, ou limpe a busca atual."
+          action={
+            <button
+              type="button"
+              onClick={() => setSearchTerm("")}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Limpar filtro
+            </button>
+          }
         />
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
@@ -557,6 +680,15 @@ export function AdminStudentsPage() {
                     <div className="inline-flex items-center gap-1">
                       <button
                         type="button"
+                        onClick={() => handleOpenEditStudent(student)}
+                        aria-label="Editar estudante"
+                        title="Editar nome do estudante"
+                        className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                      >
+                        <Pencil className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => void handleResetPin(student)}
                         title="Redefinir PIN"
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -567,6 +699,7 @@ export function AdminStudentsPage() {
                       <button
                         type="button"
                         onClick={() => void handleDelete(student)}
+                        aria-label="Excluir estudante"
                         title="Excluir estudante"
                         className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-700"
                       >
@@ -580,6 +713,64 @@ export function AdminStudentsPage() {
           </table>
         </div>
       )}
+
+      {editingStudent ? (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 px-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-student-modal-title"
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2 id="edit-student-modal-title" className="text-lg font-bold text-slate-900">
+                Editar Estudante (@{editingStudent.username})
+              </h2>
+              <button
+                type="button"
+                aria-label="Fechar"
+                onClick={() => setEditingStudent(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateStudent} className="mt-4 space-y-4">
+              <div>
+                <label
+                  htmlFor="edit-student-display-name"
+                  className="block text-sm font-medium text-slate-700"
+                >
+                  Nome ou Apelido *
+                </label>
+                <input
+                  id="edit-student-display-name"
+                  type="text"
+                  value={editDisplayName}
+                  onChange={(e) => setEditDisplayName(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingStudent(null)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={editSaving}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                >
+                  {editSaving ? "Salvando..." : "Salvar alterações"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

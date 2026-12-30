@@ -39,7 +39,11 @@ export function setStoredSessionToken(token: string): void {
     return;
   }
 
-  window.localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, token);
+  try {
+    window.localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, token);
+  } catch {
+    // Ignora falha de armazenamento em ambientes com localStorage restrito
+  }
 }
 
 export function clearStoredSessionToken(): void {
@@ -47,7 +51,11 @@ export function clearStoredSessionToken(): void {
     return;
   }
 
-  window.localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+  try {
+    window.localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignora falha de armazenamento em ambientes com localStorage restrito
+  }
 }
 
 export function registerSessionExpiredHandler(cb: (() => void) | null): void {
@@ -57,12 +65,17 @@ export function registerSessionExpiredHandler(cb: (() => void) | null): void {
 export class RpcError extends Error {
   readonly code?: string;
   readonly isAuthError: boolean;
+  readonly isNetworkError: boolean;
 
-  constructor(message: string, options?: { code?: string; isAuthError?: boolean }) {
+  constructor(
+    message: string,
+    options?: { code?: string; isAuthError?: boolean; isNetworkError?: boolean },
+  ) {
     super(message);
     this.name = "RpcError";
     this.code = options?.code;
     this.isAuthError = Boolean(options?.isAuthError);
+    this.isNetworkError = Boolean(options?.isNetworkError);
   }
 }
 
@@ -79,6 +92,28 @@ const NETWORK_ERROR_MARKERS = [
 
 export const FRIENDLY_NETWORK_ERROR_MESSAGE =
   "Não foi possível conectar ao servidor. Verifique sua internet, se sua rede/DNS permite o acesso ao banco de dados ou tente novamente em alguns instantes.";
+
+export function formatRpcErrorMessage(
+  err: unknown,
+  fallback = "Não foi possível concluir a operação.",
+): string {
+  let raw = "";
+  if (err instanceof Error) {
+    raw = err.message;
+  } else if (typeof err === "string") {
+    raw = err;
+  } else if (
+    typeof err === "object" &&
+    err !== null &&
+    "message" in err &&
+    typeof (err as { message: unknown }).message === "string"
+  ) {
+    raw = (err as { message: string }).message;
+  }
+
+  const cleaned = raw.replace(/^[A-Z][A-Z0-9_]*:\s*/, "").trim();
+  return cleaned || fallback;
+}
 
 function isAuthenticationFailure(message: string, code?: string): boolean {
   const normalized = `${code ?? ""} ${message}`.toUpperCase();
@@ -130,6 +165,7 @@ export async function rpcCall<T>(
       throw new RpcError(FRIENDLY_NETWORK_ERROR_MESSAGE, {
         code: "NETWORK_ERROR",
         isAuthError: false,
+        isNetworkError: true,
       });
     }
     throw new RpcError(raw || "Erro inesperado ao comunicar com o servidor.", {
@@ -138,13 +174,14 @@ export async function rpcCall<T>(
     });
   }
 
-  const { data, error } = result;
+  const { data, error } = result ?? {};
 
   if (error) {
     if (isNetworkFailure(error.message, error.code)) {
       throw new RpcError(FRIENDLY_NETWORK_ERROR_MESSAGE, {
         code: "NETWORK_ERROR",
         isAuthError: false,
+        isNetworkError: true,
       });
     }
     const authFailure = isAuthenticationFailure(error.message, error.code);
@@ -155,6 +192,13 @@ export async function rpcCall<T>(
     throw new RpcError(error.message, {
       code: error.code,
       isAuthError: authFailure,
+    });
+  }
+
+  if (data === undefined) {
+    throw new RpcError("Resposta inesperada do servidor.", {
+      code: "UNEXPECTED_RESPONSE",
+      isAuthError: false,
     });
   }
 
@@ -174,6 +218,8 @@ export async function uploadQuestionImage(file: File): Promise<string> {
 
   const token = getStoredSessionToken();
   if (!token) {
+    clearStoredSessionToken();
+    sessionExpiredHandler?.();
     throw new RpcError("Sessão expirada. Faça login novamente.", {
       code: "AUTH_REQUIRED",
       isAuthError: true,
@@ -204,13 +250,48 @@ export async function uploadQuestionImage(file: File): Promise<string> {
     },
   });
 
-  const { error } = await uploadClient.storage.from(STORAGE_BUCKET).upload(objectPath, file, {
-    cacheControl: "3600",
-    upsert: false,
-    contentType: file.type,
-  });
+  let error: { message: string } | null = null;
+  try {
+    const uploadResult = await uploadClient.storage.from(STORAGE_BUCKET).upload(objectPath, file, {
+      cacheControl: "3600",
+      upsert: false,
+      contentType: file.type,
+    });
+    error = uploadResult.error;
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    if (isAuthenticationFailure(raw)) {
+      clearStoredSessionToken();
+      sessionExpiredHandler?.();
+      throw new RpcError(raw, {
+        code: "AUTH_REQUIRED",
+        isAuthError: true,
+      });
+    }
+    if (isNetworkFailure(raw)) {
+      throw new RpcError(FRIENDLY_NETWORK_ERROR_MESSAGE, {
+        code: "NETWORK_ERROR",
+        isNetworkError: true,
+      });
+    }
+    throw new Error(`Falha ao enviar imagem: ${raw}`);
+  }
 
   if (error) {
+    if (isAuthenticationFailure(error.message)) {
+      clearStoredSessionToken();
+      sessionExpiredHandler?.();
+      throw new RpcError(error.message, {
+        code: "AUTH_REQUIRED",
+        isAuthError: true,
+      });
+    }
+    if (isNetworkFailure(error.message)) {
+      throw new RpcError(FRIENDLY_NETWORK_ERROR_MESSAGE, {
+        code: "NETWORK_ERROR",
+        isNetworkError: true,
+      });
+    }
     throw new Error(`Falha ao enviar imagem: ${error.message}`);
   }
 

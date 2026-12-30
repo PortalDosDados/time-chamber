@@ -8,6 +8,7 @@ import {
   Plus,
   Search,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   useCallback,
@@ -28,8 +29,12 @@ import {
   serializeQuestionsJson,
   triggerTextDownload,
 } from "@/lib/exporters/questions";
-import { parseQuestionsCsv, parseQuestionsJson } from "@/lib/importers/questions";
-import { rpcCall, uploadQuestionImage } from "@/lib/supabase";
+import {
+  parseQuestionsCsv,
+  parseQuestionsJson,
+  type QuestionImportIssue,
+} from "@/lib/importers/questions";
+import { formatRpcErrorMessage, rpcCall, uploadQuestionImage } from "@/lib/supabase";
 import type {
   AdminAxisDetailResponse,
   AdminQuestionDto,
@@ -74,6 +79,7 @@ export function AdminQuestionsPage() {
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchText, setBatchText] = useState("");
   const [batchFormat, setBatchFormat] = useState<"json" | "csv">("json");
+  const [batchIssues, setBatchIssues] = useState<QuestionImportIssue[]>([]);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [filterTopicId, setFilterTopicId] = useState("");
@@ -81,13 +87,24 @@ export function AdminQuestionsPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkDeleting, setBulkDeleting] = useState(false);
 
+  const resetForm = useCallback(() => {
+    setEditingId(null);
+    setIsDuplicating(false);
+    setQType("MULTIPLE_CHOICE");
+    setPromptMarkdown("");
+    setImageUrl("");
+    setExplanationMarkdown("");
+    setSelectedTopicIds([]);
+    setOptions(DEFAULT_MC_OPTIONS.map((o) => ({ ...o })));
+  }, []);
+
   useEffect(() => {
     rpcCall<KnowledgeAxisSummary[]>("admin_list_axes")
       .then((list) => {
         setAxes(list);
         if (list[0]) setSelectedAxisId(list[0].id);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Erro ao carregar eixos."))
+      .catch((err) => setError(formatRpcErrorMessage(err, "Erro ao carregar eixos.")))
       .finally(() => setLoading(false));
   }, []);
 
@@ -102,32 +119,23 @@ export function AdminQuestionsPage() {
       setAxisDetail(detail);
       setQuestions(list);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar questões.");
+      setError(formatRpcErrorMessage(err, "Erro ao carregar questões."));
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    resetForm();
     setSelectedIds([]);
+    setBatchIssues([]);
     if (selectedAxisId) {
       void loadAxisQuestions(selectedAxisId);
     } else {
       setQuestions([]);
       setAxisDetail(null);
     }
-  }, [selectedAxisId, loadAxisQuestions]);
-
-  const resetForm = () => {
-    setEditingId(null);
-    setIsDuplicating(false);
-    setQType("MULTIPLE_CHOICE");
-    setPromptMarkdown("");
-    setImageUrl("");
-    setExplanationMarkdown("");
-    setSelectedTopicIds([]);
-    setOptions(DEFAULT_MC_OPTIONS.map((o) => ({ ...o })));
-  };
+  }, [selectedAxisId, loadAxisQuestions, resetForm]);
 
   const handleTypeChange = (nextType: QuestionType) => {
     setQType(nextType);
@@ -142,7 +150,8 @@ export function AdminQuestionsPage() {
   };
 
   const handleImageUpload = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const input = event.target;
+    const file = input.files?.[0];
     if (!file) return;
     setUploadingImg(true);
     try {
@@ -152,11 +161,24 @@ export function AdminQuestionsPage() {
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro no upload da imagem.",
+        message: formatRpcErrorMessage(err, "Erro no upload da imagem."),
       });
     } finally {
+      input.value = "";
       setUploadingImg(false);
     }
+  };
+
+  const handleRemoveOption = (idx: number) => {
+    setOptions((prev) => {
+      if (prev.length <= 2) return prev;
+      const removedWasCorrect = prev[idx]?.isCorrect ?? false;
+      const next = prev.filter((_, i) => i !== idx);
+      if (removedWasCorrect && next.length > 0 && !next.some((o) => o.isCorrect)) {
+        next[0] = { ...next[0]!, isCorrect: true };
+      }
+      return next;
+    });
   };
 
   const handleSaveQuestion = async (event: FormEvent<HTMLFormElement>) => {
@@ -202,7 +224,7 @@ export function AdminQuestionsPage() {
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao salvar questão.",
+        message: formatRpcErrorMessage(err, "Erro ao salvar questão."),
       });
     } finally {
       setSaving(false);
@@ -335,8 +357,14 @@ export function AdminQuestionsPage() {
       const results = await Promise.allSettled(
         selectedIds.map((id) => rpcCall("admin_delete_question", { p_question_id: id })),
       );
-      const removed = results.filter((r) => r.status === "fulfilled").length;
+      const removedIds = new Set(
+        selectedIds.filter((_, idx) => results[idx]?.status === "fulfilled"),
+      );
+      const removed = removedIds.size;
       const failed = results.length - removed;
+      if (editingId && removedIds.has(editingId)) {
+        resetForm();
+      }
       setSelectedIds([]);
       await loadAxisQuestions(selectedAxisId);
       if (failed > 0) {
@@ -359,14 +387,38 @@ export function AdminQuestionsPage() {
     if (!selectedAxisId || !window.confirm("Excluir esta questão do banco?")) return;
     try {
       await rpcCall("admin_delete_question", { p_question_id: questionId });
+      if (editingId === questionId) {
+        resetForm();
+      }
       setSelectedIds((prev) => prev.filter((id) => id !== questionId));
       await loadAxisQuestions(selectedAxisId);
       showToast({ type: "success", message: "Questão removida." });
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao excluir questão.",
+        message: formatRpcErrorMessage(err, "Erro ao excluir questão."),
       });
+    }
+  };
+
+  const handleBatchFileUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.target;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setBatchText(text);
+      setBatchIssues([]);
+      const lowerName = file.name.toLowerCase();
+      if (lowerName.endsWith(".csv")) {
+        setBatchFormat("csv");
+      } else if (lowerName.endsWith(".json")) {
+        setBatchFormat("json");
+      }
+    } catch {
+      showToast({ type: "error", message: "Não foi possível ler o arquivo selecionado." });
+    } finally {
+      input.value = "";
     }
   };
 
@@ -375,10 +427,11 @@ export function AdminQuestionsPage() {
     try {
       const parsed =
         batchFormat === "json" ? parseQuestionsJson(batchText) : parseQuestionsCsv(batchText);
+      setBatchIssues(parsed.issues);
       if (parsed.issues.length > 0) {
         showToast({
           type: "warning",
-          message: `${parsed.issues.length} item(ns) inválido(s) ignorado(s).`,
+          message: `${parsed.issues.length} item(ns) inválido(s) encontrado(s).`,
         });
       }
       if (parsed.questions.length === 0) {
@@ -413,13 +466,16 @@ export function AdminQuestionsPage() {
         p_questions: payload,
       });
       showToast({ type: "success", message: `${res.importedCount} questão(ões) importada(s)!` });
-      setBatchOpen(false);
-      setBatchText("");
+      if (parsed.issues.length === 0) {
+        setBatchOpen(false);
+        setBatchText("");
+        setBatchIssues([]);
+      }
       await loadAxisQuestions(selectedAxisId);
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro na importação em lote.",
+        message: formatRpcErrorMessage(err, "Erro na importação em lote."),
       });
     }
   };
@@ -492,19 +548,37 @@ export function AdminQuestionsPage() {
         <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/40 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-slate-900">Importação em Lote</h2>
-            <select
-              value={batchFormat}
-              onChange={(e) => setBatchFormat(e.target.value as "json" | "csv")}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1 text-sm"
-            >
-              <option value="json">Formato JSON</option>
-              <option value="csv">Formato CSV</option>
-            </select>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                Carregar arquivo (.json/.csv/.txt)
+                <input
+                  type="file"
+                  accept=".json,.csv,.txt"
+                  onChange={(e) => void handleBatchFileUpload(e)}
+                  className="sr-only"
+                />
+              </label>
+              <select
+                aria-label="Formato do lote"
+                value={batchFormat}
+                onChange={(e) => {
+                  setBatchFormat(e.target.value as "json" | "csv");
+                  setBatchIssues([]);
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1 text-sm"
+              >
+                <option value="json">Formato JSON</option>
+                <option value="csv">Formato CSV</option>
+              </select>
+            </div>
           </div>
           <textarea
             rows={6}
             value={batchText}
-            onChange={(e) => setBatchText(e.target.value)}
+            onChange={(e) => {
+              setBatchText(e.target.value);
+              if (batchIssues.length > 0) setBatchIssues([]);
+            }}
             placeholder={
               batchFormat === "json"
                 ? '[{"type":"MULTIPLE_CHOICE","promptMarkdown":"Enunciado","topicCodes":["1.1"],"options":[{"text":"A","isCorrect":true},{"text":"B","isCorrect":false}]}]'
@@ -512,10 +586,28 @@ export function AdminQuestionsPage() {
             }
             className="w-full rounded-xl border border-slate-300 bg-white p-3 font-mono text-xs"
           />
+          {batchIssues.length > 0 ? (
+            <Banner
+              variant="warning"
+              title={`${batchIssues.length} erro(s) encontrado(s) no lote`}
+              message={
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs">
+                  {batchIssues.map((issue, idx) => (
+                    <li key={`${issue.index}-${idx}`}>
+                      Item #{issue.index}: {issue.message}
+                    </li>
+                  ))}
+                </ul>
+              }
+            />
+          ) : null}
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setBatchOpen(false)}
+              onClick={() => {
+                setBatchOpen(false);
+                setBatchIssues([]);
+              }}
               className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700"
             >
               Fechar
@@ -677,6 +769,7 @@ export function AdminQuestionsPage() {
                 <input
                   type="radio"
                   name="correct-option"
+                  aria-label={`Marcar alternativa ${String.fromCharCode(65 + idx)} como correta`}
                   checked={opt.isCorrect}
                   onChange={() =>
                     setOptions((prev) => prev.map((item, i) => ({ ...item, isCorrect: i === idx })))
@@ -693,6 +786,17 @@ export function AdminQuestionsPage() {
                   placeholder={`Alternativa ${String.fromCharCode(65 + idx)}`}
                   className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
+                {qType === "MULTIPLE_CHOICE" && options.length > 2 ? (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveOption(idx)}
+                    aria-label={`Remover alternativa ${String.fromCharCode(65 + idx)}`}
+                    title="Remover alternativa"
+                    className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-700"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                ) : null}
               </div>
             ))}
           </div>
@@ -913,6 +1017,12 @@ export function AdminQuestionsPage() {
                             </li>
                           ))}
                         </ul>
+                        {q.explanationMarkdown ? (
+                          <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                            <span className="font-semibold text-slate-700">Explicação: </span>
+                            <span className="line-clamp-2">{q.explanationMarkdown}</span>
+                          </div>
+                        ) : null}
                       </div>
                       <div className="flex gap-1">
                         <button

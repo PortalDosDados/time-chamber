@@ -12,6 +12,8 @@ export interface BatchStudentParseResult {
   issues: string[];
 }
 
+export const MAX_STUDENTS_BATCH = 200;
+
 const USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 const HEADER_NAMES = new Set(["nome", "aluno", "estudante", "displayname", "display_name", "name"]);
 
@@ -111,6 +113,12 @@ export function parseStudentsBatchInput(rawText: string): BatchStudentParseResul
       autoUsername,
     });
   });
+
+  if (items.length > MAX_STUDENTS_BATCH) {
+    issues.push(
+      `O lote possui ${items.length} estudantes válidos, acima do limite máximo de ${MAX_STUDENTS_BATCH} por envio.`,
+    );
+  }
 
   return { items, issues };
 }

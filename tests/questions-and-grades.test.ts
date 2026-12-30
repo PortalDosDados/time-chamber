@@ -97,4 +97,46 @@ describe("Importador de questões e exportador de boletim", () => {
     expect(csv.startsWith("\uFEFF")).toBe(true);
     expect(csv).toContain("Lógica de Programação;ana.clara;Ana Clara;8,00;6,50;7,25;Aprovado");
   });
+
+  it("aceita V/F em TRUE_FALSE com colunas A/B preenchidas e bloqueia URLs não-http(s) em imageUrl", () => {
+    const csv = [
+      "Tipo,Enunciado,Alternativa A,Alternativa B,Correta,Imagem",
+      'TRUE_FALSE,"TCP garante entrega ordenada.",Verdadeiro,Falso,V,https://cdn.example.com/tcp.png',
+      'TRUE_FALSE,"UDP realiza handshake de três vias.",Verdadeiro,Falso,F,http://cdn.example.com/udp.png',
+      'TRUE_FALSE,"URL maliciosa.",Verdadeiro,Falso,V,javascript:alert(1)',
+      'TRUE_FALSE,"URL ftp.",Verdadeiro,Falso,F,ftp://example.com/img.png',
+    ].join("\n");
+
+    const csvResult = parseQuestionsCsv(csv);
+    expect(csvResult.questions).toHaveLength(2);
+    expect(csvResult.questions[0]?.options.find((o) => o.isCorrect)?.text).toBe("Verdadeiro");
+    expect(csvResult.questions[1]?.options.find((o) => o.isCorrect)?.text).toBe("Falso");
+    expect(csvResult.issues).toHaveLength(2);
+    expect(csvResult.issues.map((issue) => issue.index)).toEqual([4, 5]);
+
+    const jsonResult = parseQuestionsJson(
+      JSON.stringify([
+        {
+          type: "TRUE_FALSE",
+          promptMarkdown: "Imagem com protocolo proibido",
+          imageUrl: "javascript:alert(1)",
+          options: [
+            { text: "Verdadeiro", isCorrect: true },
+            { text: "Falso", isCorrect: false },
+          ],
+        },
+        {
+          type: "TRUE_FALSE",
+          promptMarkdown: "Imagem ftp proibida",
+          imageUrl: "ftp://example.com/img.png",
+          options: [
+            { text: "Verdadeiro", isCorrect: true },
+            { text: "Falso", isCorrect: false },
+          ],
+        },
+      ]),
+    );
+    expect(jsonResult.questions).toHaveLength(0);
+    expect(jsonResult.issues).toHaveLength(2);
+  });
 });

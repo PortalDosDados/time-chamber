@@ -395,4 +395,132 @@ test.describe("Fluxos E2E em navegador real — Sala do Templo", () => {
 
     await expect(page.getByRole("article").filter({ hasText: promptText })).toBeVisible();
   });
+
+  test("layout responsivo mobile (390x844) exibe navegação inferior do aluno e drawer do admin", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    let currentRole: "STUDENT" | "ADMIN" = "STUDENT";
+
+    await page.addInitScript(() => {
+      window.localStorage.setItem("sala_do_templo_session_token", "mobile-token");
+    });
+
+    await mockSupabaseRpc(page, async (fnName, _body, route) => {
+      if (fnName === "auth_me") {
+        await fulfillJson(route, { user: currentRole === "ADMIN" ? ADMIN_USER : STUDENT_USER });
+        return;
+      }
+      if (fnName === "student_get_dashboard") {
+        await fulfillJson(route, {
+          enrolledAxes: [],
+          availableAxes: [],
+          pendingActivities: [],
+        });
+        return;
+      }
+      if (fnName === "student_get_diagnostics") {
+        await fulfillJson(route, { axes: [], topics: [], answers: [] });
+        return;
+      }
+      if (fnName === "admin_get_dashboard") {
+        await fulfillJson(route, {
+          counts: {
+            axes: 1,
+            topics: 1,
+            students: 1,
+            questions: 1,
+            publishedActivities: 1,
+            submittedAttempts: 0,
+          },
+          criticalTopics: [],
+        });
+        return;
+      }
+
+      await fulfillJson(route, { message: `RPC não mockada: ${fnName}` }, 404);
+    });
+
+    await page.goto("/#/aluno");
+    const studentBottomNav = page.getByRole("navigation", { name: "Navegação do estudante" });
+    await expect(studentBottomNav).toBeVisible();
+    await expect(studentBottomNav.getByRole("link", { name: "Eixos" })).toBeVisible();
+    await expect(studentBottomNav.getByRole("link", { name: "Desempenho" })).toBeVisible();
+    await expect(studentBottomNav.getByRole("link", { name: "Perfil" })).toBeVisible();
+
+    await studentBottomNav.getByRole("link", { name: "Desempenho" }).click();
+    await expect(page).toHaveURL(/#\/aluno\/desempenho/);
+
+    await studentBottomNav.getByRole("link", { name: "Perfil" }).click();
+    await expect(page).toHaveURL(/#\/aluno\/perfil/);
+
+    currentRole = "ADMIN";
+    await page.goto("about:blank");
+    await page.goto("/#/admin");
+    await expect(page.getByRole("heading", { name: /Visão Geral/i })).toBeVisible();
+
+    const openDrawerBtn = page.getByRole("button", { name: "Abrir menu" });
+    await expect(openDrawerBtn).toBeVisible();
+    await openDrawerBtn.click();
+
+    await expect(page.getByRole("button", { name: "Fechar menu" })).toBeVisible();
+    const drawerNav = page.getByRole("navigation");
+    await expect(drawerNav.getByRole("link", { name: "Eixos de Conhecimento" })).toBeVisible();
+    await expect(drawerNav.getByRole("link", { name: "Boletins e Diagnóstico" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Fechar menu" }).click();
+    await expect(page.getByRole("button", { name: "Fechar menu" })).toHaveCount(0);
+  });
+
+  test("redireciona rotas protegidas entre perfis STUDENT e ADMIN", async ({ page }) => {
+    let activeUser = STUDENT_USER;
+
+    await page.addInitScript(() => {
+      window.localStorage.setItem("sala_do_templo_session_token", "role-token");
+    });
+
+    await mockSupabaseRpc(page, async (fnName, _body, route) => {
+      if (fnName === "auth_me") {
+        await fulfillJson(route, { user: activeUser });
+        return;
+      }
+      if (fnName === "student_get_dashboard") {
+        await fulfillJson(route, {
+          enrolledAxes: [],
+          availableAxes: [],
+          pendingActivities: [],
+        });
+        return;
+      }
+      if (fnName === "admin_get_dashboard") {
+        await fulfillJson(route, {
+          counts: {
+            axes: 0,
+            topics: 0,
+            students: 0,
+            questions: 0,
+            publishedActivities: 0,
+            submittedAttempts: 0,
+          },
+          criticalTopics: [],
+        });
+        return;
+      }
+
+      await fulfillJson(route, { message: `RPC não mockada: ${fnName}` }, 404);
+    });
+
+    // Estudante tentando acessar /#/admin é redirecionado para /#/aluno
+    await page.goto("/#/admin");
+    await expect(page).toHaveURL(/#\/aluno$/);
+    await expect(page.getByRole("heading", { name: /Meus Eixos de Conhecimento/i })).toBeVisible();
+
+    // Administrador tentando acessar /#/aluno é redirecionado para /#/admin
+    activeUser = ADMIN_USER;
+    await page.goto("about:blank");
+    await page.goto("/#/aluno");
+    await expect(page).toHaveURL(/#\/admin$/);
+    await expect(page.getByRole("heading", { name: /Visão Geral/i })).toBeVisible();
+  });
 });

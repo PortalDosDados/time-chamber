@@ -5,6 +5,7 @@ import { z } from "zod";
 import { Banner } from "@/components/Banner";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
+import { formatRpcErrorMessage } from "@/lib/supabase";
 
 const pinSchema = z
   .object({
@@ -50,7 +51,7 @@ export function StudentProfilePage() {
         message: "Use seu novo PIN no próximo acesso à Sala do Templo.",
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao alterar PIN.");
+      setError(formatRpcErrorMessage(err, "Erro ao alterar PIN."));
     } finally {
       setSaving(false);
     }
@@ -90,8 +91,11 @@ export function StudentProfilePage() {
         {error ? <Banner variant="error" message={error} /> : null}
 
         <div>
-          <label className="block text-sm font-medium text-slate-700">PIN atual</label>
+          <label htmlFor="student-current-pin" className="block text-sm font-medium text-slate-700">
+            PIN atual
+          </label>
           <input
+            id="student-current-pin"
             type="password"
             value={currentPin}
             onChange={(e) => setCurrentPin(e.target.value)}
@@ -99,8 +103,11 @@ export function StudentProfilePage() {
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-slate-700">Novo PIN</label>
+          <label htmlFor="student-new-pin" className="block text-sm font-medium text-slate-700">
+            Novo PIN
+          </label>
           <input
+            id="student-new-pin"
             type="password"
             value={newPin}
             onChange={(e) => setNewPin(e.target.value)}
@@ -108,8 +115,11 @@ export function StudentProfilePage() {
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-slate-700">Confirmar novo PIN</label>
+          <label htmlFor="student-confirm-pin" className="block text-sm font-medium text-slate-700">
+            Confirmar novo PIN
+          </label>
           <input
+            id="student-confirm-pin"
             type="password"
             value={confirmPin}
             onChange={(e) => setConfirmPin(e.target.value)}

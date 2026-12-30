@@ -10,7 +10,7 @@ Plataforma web responsiva de estudos, exercícios e avaliações organizada por 
 - **Média e diagnóstico hierárquico**: notas na escala `0`–`10`, política `HIGHEST` ou `LATEST` por atividade, média aritmética simples (corte padrão `7.0`) e semáforo por tópico (`GREEN` ≥ 70%, `YELLOW` 50%–69%, `RED` < 50%).
 - **Gamificação e revisão guiada**: progresso visual por tópico, ranking opt-in, revisão guiada por eixo e acompanhamento de engajamento no painel administrativo.
 - **Produtividade do administrador**: cadastro de estudantes em lote, filtros no banco de questões, importação de questões (JSON/CSV), montagem rápida/sorteio de questões em atividades e exportação de boletim em Excel (`.xlsx`).
-- **Segurança e conteúdo**: RLS ativado em todas as 13 tabelas `public.*` sem acesso direto via `anon`, rate limit de login, tokens de sessão aleatórios (7 dias) e renderização Markdown segura (sem HTML bruto).
+- **Segurança e conteúdo**: RLS ativado em todas as 15 tabelas `public.*` sem acesso direto via `anon`, rate limit de login, tokens de sessão aleatórios (7 dias) e renderização Markdown segura (sem HTML bruto).
 
 ## Stack
 

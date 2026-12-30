@@ -52,7 +52,7 @@ export function resolveActivityGrade(
 }
 
 /**
- * Calcula a média aritmética simples da Unidade Curricular entre as atividades avaliadas
+ * Calcula a média aritmética simples do Eixo de Conhecimento entre as atividades avaliadas
  * e verifica aprovação frente à nota de corte padrão (7,0).
  */
 export function calculateUnitAverage(

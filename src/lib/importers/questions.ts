@@ -37,7 +37,23 @@ export const importedQuestionSchema = z
   .object({
     type: z.enum(["MULTIPLE_CHOICE", "TRUE_FALSE"]),
     promptMarkdown: z.string().trim().min(1, "Enunciado da questão é obrigatório."),
-    imageUrl: z.string().trim().url("URL da imagem inválida.").nullable().optional(),
+    imageUrl: z
+      .string()
+      .trim()
+      .url("URL da imagem inválida.")
+      .refine(
+        (url) => {
+          try {
+            const parsed = new URL(url);
+            return parsed.protocol === "http:" || parsed.protocol === "https:";
+          } catch {
+            return false;
+          }
+        },
+        { message: "URL da imagem deve usar protocolo http:// ou https://." },
+      )
+      .nullable()
+      .optional(),
     explanationMarkdown: z.string().trim().nullable().optional(),
     topicCodes: z.array(z.string().trim().min(1)).optional(),
     topicIds: z.array(z.string().uuid()).optional(),
@@ -270,9 +286,20 @@ export function parseQuestionsCsv(csvText: string): QuestionImportResult {
       optionLetters.forEach((letter) => {
         const text = getCell(row, `Alternativa ${letter}`, letter);
         if (text) {
+          let isCorrect = correctMarker === letter;
+          if (type === "TRUE_FALSE") {
+            const normalizedText = normalizeHeader(text);
+            if (correctMarker === "V" || correctMarker === "VERDADEIRO") {
+              isCorrect =
+                normalizedText === "verdadeiro" || (letter === "A" && normalizedText !== "falso");
+            } else if (correctMarker === "F" || correctMarker === "FALSO") {
+              isCorrect =
+                normalizedText === "falso" || (letter === "B" && normalizedText !== "verdadeiro");
+            }
+          }
           options.push({
             text,
-            isCorrect: correctMarker === letter,
+            isCorrect,
             orderIndex: options.length + 1,
           });
         }

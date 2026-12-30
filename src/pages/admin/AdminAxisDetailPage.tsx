@@ -1,11 +1,26 @@
-import { ArrowLeft, Layers, Plus, Trash2, Users } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { ArrowLeft, Layers, Pencil, Plus, Trash2, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Banner } from "@/components/Banner";
 import { LoadingState } from "@/components/LoadingState";
 import { useToast } from "@/contexts/ToastContext";
-import { rpcCall } from "@/lib/supabase";
+import { formatRpcErrorMessage, rpcCall } from "@/lib/supabase";
 import type { AdminAxisDetailResponse, TopicDto } from "@/types/domain";
+
+function collectDescendantTopicIds(topics: TopicDto[], rootId: string): Set<string> {
+  const excluded = new Set<string>([rootId]);
+  const queue = [rootId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const topic of topics) {
+      if (topic.parentTopicId === current && !excluded.has(topic.id)) {
+        excluded.add(topic.id);
+        queue.push(topic.id);
+      }
+    }
+  }
+  return excluded;
+}
 
 export function AdminAxisDetailPage() {
   const { axisId } = useParams<{ axisId: string }>();
@@ -15,9 +30,12 @@ export function AdminAxisDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const [editingTopicId, setEditingTopicId] = useState<string | null>(null);
   const [topicParentId, setTopicParentId] = useState("");
   const [topicCode, setTopicCode] = useState("");
   const [topicName, setTopicName] = useState("");
+  const [topicOrderIndex, setTopicOrderIndex] = useState("");
   const [savingTopic, setSavingTopic] = useState(false);
 
   const loadDetail = useCallback(async () => {
@@ -30,7 +48,7 @@ export function AdminAxisDetailPage() {
       });
       setDetail(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar eixo de conhecimento.");
+      setError(formatRpcErrorMessage(err, "Erro ao carregar eixo de conhecimento."));
     } finally {
       setLoading(false);
     }
@@ -40,30 +58,63 @@ export function AdminAxisDetailPage() {
     void loadDetail();
   }, [loadDetail]);
 
-  const handleAddTopic = async (event: FormEvent<HTMLFormElement>) => {
+  const resetTopicForm = () => {
+    setEditingTopicId(null);
+    setTopicParentId("");
+    setTopicCode("");
+    setTopicName("");
+    setTopicOrderIndex("");
+  };
+
+  const handleEditTopic = (topic: TopicDto) => {
+    setEditingTopicId(topic.id);
+    setTopicParentId(topic.parentTopicId ?? "");
+    setTopicCode(topic.code ?? "");
+    setTopicName(topic.name);
+    setTopicOrderIndex(String(topic.orderIndex));
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+
+  const availableParentTopics = useMemo(() => {
+    const topics = detail?.topics ?? [];
+    if (!editingTopicId) return topics;
+    const excluded = collectDescendantTopicIds(topics, editingTopicId);
+    return topics.filter((t) => !excluded.has(t.id));
+  }, [detail?.topics, editingTopicId]);
+
+  const handleSubmitTopic = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!axisId || !topicName.trim()) {
       showToast({ type: "error", message: "Informe o nome do tópico." });
       return;
     }
 
+    const parsedOrder = Number.parseInt(topicOrderIndex, 10);
+    const resolvedOrderIndex = Number.isFinite(parsedOrder)
+      ? parsedOrder
+      : (detail?.topics.length ?? 0) + 1;
+
     setSavingTopic(true);
     try {
       await rpcCall("admin_upsert_topic", {
+        p_id: editingTopicId,
         p_axis_id: axisId,
         p_parent_topic_id: topicParentId || null,
         p_code: topicCode.trim() || null,
         p_name: topicName.trim(),
-        p_order_index: (detail?.topics.length ?? 0) + 1,
+        p_order_index: resolvedOrderIndex,
       });
-      setTopicCode("");
-      setTopicName("");
-      showToast({ type: "success", message: "Tópico adicionado." });
+      const wasEditing = Boolean(editingTopicId);
+      resetTopicForm();
+      showToast({
+        type: "success",
+        message: wasEditing ? "Tópico atualizado." : "Tópico adicionado.",
+      });
       await loadDetail();
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao salvar tópico.",
+        message: formatRpcErrorMessage(err, "Erro ao salvar tópico."),
       });
     } finally {
       setSavingTopic(false);
@@ -74,12 +125,18 @@ export function AdminAxisDetailPage() {
     if (!window.confirm(`Remover o tópico "${topic.name}"?`)) return;
     try {
       await rpcCall("admin_delete_topic", { p_topic_id: topic.id });
+      if (editingTopicId) {
+        const excluded = collectDescendantTopicIds(detail?.topics ?? [], topic.id);
+        if (excluded.has(editingTopicId)) {
+          resetTopicForm();
+        }
+      }
       showToast({ type: "success", message: "Tópico removido." });
       await loadDetail();
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao remover tópico.",
+        message: formatRpcErrorMessage(err, "Erro ao remover tópico."),
       });
     }
   };
@@ -102,14 +159,26 @@ export function AdminAxisDetailPage() {
             ) : null}
             {topic.name}
           </span>
-          <button
-            type="button"
-            onClick={() => void handleDeleteTopic(topic)}
-            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-700"
-            title="Excluir tópico"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => handleEditTopic(topic)}
+              className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+              aria-label="Editar tópico"
+              title="Editar tópico"
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDeleteTopic(topic)}
+              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-700"
+              aria-label="Excluir tópico"
+              title="Excluir tópico"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
         {renderTopicTree(topic.id, depth + 1)}
       </div>
@@ -145,42 +214,68 @@ export function AdminAxisDetailPage() {
             </h2>
           </div>
 
-          <form onSubmit={handleAddTopic} className="mt-4 grid gap-2 sm:grid-cols-12">
-            <select
-              value={topicParentId}
-              onChange={(e) => setTopicParentId(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-4"
-            >
-              <option value="">Tópico raiz (sem pai)</option>
-              {detail.topics.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.code ? `${t.code} - ` : ""}
-                  {t.name}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              placeholder="Cód. (1.1)"
-              value={topicCode}
-              onChange={(e) => setTopicCode(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-2"
-            />
-            <input
-              type="text"
-              placeholder="Nome do tópico"
-              value={topicName}
-              onChange={(e) => setTopicName(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-4"
-            />
-            <button
-              type="submit"
-              disabled={savingTopic}
-              className="inline-flex items-center justify-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 sm:col-span-2"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Incluir
-            </button>
+          <form ref={formRef} onSubmit={handleSubmitTopic} className="mt-4 space-y-2">
+            {editingTopicId ? (
+              <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900">
+                <span>Editando tópico selecionado</span>
+                <button
+                  type="button"
+                  onClick={resetTopicForm}
+                  className="font-semibold text-amber-800 hover:underline"
+                >
+                  Cancelar edição
+                </button>
+              </div>
+            ) : null}
+            <div className="grid gap-2 sm:grid-cols-12">
+              <select
+                aria-label="Tópico pai"
+                value={topicParentId}
+                onChange={(e) => setTopicParentId(e.target.value)}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-4"
+              >
+                <option value="">Tópico raiz (sem pai)</option>
+                {availableParentTopics.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.code ? `${t.code} - ` : ""}
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                aria-label="Código do tópico"
+                placeholder="Cód. (1.1)"
+                value={topicCode}
+                onChange={(e) => setTopicCode(e.target.value)}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-2"
+              />
+              <input
+                type="text"
+                aria-label="Nome do tópico"
+                placeholder="Nome do tópico"
+                value={topicName}
+                onChange={(e) => setTopicName(e.target.value)}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-3"
+              />
+              <input
+                type="number"
+                min={0}
+                aria-label="Ordem do tópico"
+                placeholder="Ordem"
+                value={topicOrderIndex}
+                onChange={(e) => setTopicOrderIndex(e.target.value)}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-1"
+              />
+              <button
+                type="submit"
+                disabled={savingTopic}
+                className="inline-flex items-center justify-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 sm:col-span-2"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                {editingTopicId ? "Salvar" : "Incluir"}
+              </button>
+            </div>
           </form>
 
           <div className="mt-4">

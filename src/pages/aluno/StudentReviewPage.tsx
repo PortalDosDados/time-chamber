@@ -6,6 +6,7 @@ import {
   Flame,
   RotateCcw,
   Sparkles,
+  X,
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -16,7 +17,7 @@ import { LoadingState } from "@/components/LoadingState";
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { useToast } from "@/contexts/ToastContext";
 import { computeAnswerStreak } from "@/lib/gamification";
-import { rpcCall } from "@/lib/supabase";
+import { formatRpcErrorMessage, rpcCall } from "@/lib/supabase";
 import type {
   StudentAnswerReviewResponse,
   StudentCompleteReviewResponse,
@@ -24,10 +25,11 @@ import type {
 } from "@/types/domain";
 
 export function StudentReviewPage() {
-  const { axisId } = useParams<{ axisId: string }>();
+  const { axisId: paramAxisId } = useParams<{ axisId?: string }>();
   const [searchParams] = useSearchParams();
   const { showToast } = useToast();
 
+  const axisId = paramAxisId ?? searchParams.get("axisId") ?? undefined;
   const rawLimit = Number(searchParams.get("limit"));
   const questionLimit = rawLimit === 10 ? 10 : 5;
 
@@ -40,16 +42,22 @@ export function StudentReviewPage() {
   const [loading, setLoading] = useState(true);
   const [answering, setAnswering] = useState(false);
   const [completing, setCompleting] = useState(false);
+  const [showZeroAnsweredConfirm, setShowZeroAnsweredConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const startSession = useCallback(async () => {
-    if (!axisId) return;
+    if (!axisId) {
+      setError("Eixo de Conhecimento não informado para a revisão guiada.");
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     setSessionData(null);
     setCurrentIdx(0);
     setFeedbackByQuestion({});
     setSummary(null);
+    setShowZeroAnsweredConfirm(false);
 
     try {
       const res = await rpcCall<StudentStartReviewResponse>("student_start_review_session", {
@@ -58,11 +66,7 @@ export function StudentReviewPage() {
       });
       setSessionData(res);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message.replace(/^[A-Z_]+:\s*/u, "")
-          : "Não foi possível iniciar a revisão guiada.",
-      );
+      setError(formatRpcErrorMessage(err, "Não foi possível iniciar a revisão guiada."));
     } finally {
       setLoading(false);
     }
@@ -90,14 +94,14 @@ export function StudentReviewPage() {
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao registrar resposta.",
+        message: formatRpcErrorMessage(err, "Erro ao registrar resposta."),
       });
     } finally {
       setAnswering(false);
     }
   };
 
-  const handleFinishEarlyOrComplete = async () => {
+  const completeReviewSession = async () => {
     if (!sessionData || completing) return;
 
     const lastFeedback = Object.values(feedbackByQuestion).find((f) => f.sessionCompleted);
@@ -118,20 +122,38 @@ export function StudentReviewPage() {
       const res = await rpcCall<StudentCompleteReviewResponse>("student_complete_review_session", {
         p_session_id: sessionData.session.id,
       });
+      setShowZeroAnsweredConfirm(false);
       setSummary(res);
-      showToast({
-        type: "success",
-        title: "Revisão concluída!",
-        message: `+${res.xpEarned} XP adicionados ao seu progresso.`,
-      });
+      if (res.xpEarned > 0) {
+        showToast({
+          type: "success",
+          title: "Revisão concluída!",
+          message: `+${res.xpEarned} XP adicionados ao seu progresso.`,
+        });
+      } else {
+        showToast({
+          type: "info",
+          title: "Revisão encerrada",
+          message: "Nenhuma questão foi respondida; nenhum XP foi concedido.",
+        });
+      }
     } catch (err) {
       showToast({
         type: "error",
-        message: err instanceof Error ? err.message : "Erro ao concluir sessão de revisão.",
+        message: formatRpcErrorMessage(err, "Erro ao concluir sessão de revisão."),
       });
     } finally {
       setCompleting(false);
     }
+  };
+
+  const handleFinishEarlyOrComplete = () => {
+    if (!sessionData || completing) return;
+    if (Object.keys(feedbackByQuestion).length === 0) {
+      setShowZeroAnsweredConfirm(true);
+      return;
+    }
+    void completeReviewSession();
   };
 
   if (loading) return <LoadingState message="Montando sua revisão guiada de pontos fracos..." />;
@@ -172,9 +194,13 @@ export function StudentReviewPage() {
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
               <Sparkles className="h-6 w-6" aria-hidden="true" />
             </div>
-            <h1 className="mt-3 text-2xl font-bold text-slate-900">Revisão Guiada Concluída!</h1>
+            <h1 className="mt-3 text-2xl font-bold text-slate-900">
+              {summary.answeredCount > 0 ? "Revisão Guiada Concluída!" : "Revisão Guiada Encerrada"}
+            </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Essa prática reforça seus pontos críticos sem alterar suas notas oficiais.
+              {summary.answeredCount > 0
+                ? "Essa prática reforça seus pontos críticos sem alterar suas notas oficiais."
+                : "Nenhuma questão foi respondida nesta sessão, portanto não houve ganho de XP nem registro no progresso."}
             </p>
 
             <div className="mt-6 grid grid-cols-2 gap-3 text-left sm:grid-cols-4">
@@ -211,11 +237,11 @@ export function StudentReviewPage() {
                 Nova revisão
               </button>
               <Link
-                to={`/aluno/eixos/${axisId}`}
+                to={axisId ? `/aluno/eixos/${axisId}` : "/aluno"}
                 className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                Voltar para o eixo
+                {axisId ? "Voltar para o eixo" : "Voltar para Meus Eixos"}
               </Link>
             </div>
           </div>
@@ -244,7 +270,7 @@ export function StudentReviewPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <Link
-            to={`/aluno/eixos/${axisId}`}
+            to={axisId ? `/aluno/eixos/${axisId}` : "/aluno"}
             className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 hover:underline"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -268,7 +294,7 @@ export function StudentReviewPage() {
           <button
             type="button"
             disabled={completing}
-            onClick={() => void handleFinishEarlyOrComplete()}
+            onClick={handleFinishEarlyOrComplete}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
           >
             <Flag className="h-3.5 w-3.5" aria-hidden="true" />
@@ -276,6 +302,13 @@ export function StudentReviewPage() {
           </button>
         </div>
       </div>
+
+      {answeredTotal === 0 ? (
+        <p className="text-xs text-slate-600">
+          Responda ao menos 1 questão para ganhar XP e contabilizar esta sessão no seu progresso de
+          revisão.
+        </p>
+      ) : null}
 
       <div
         role="progressbar"
@@ -379,7 +412,7 @@ export function StudentReviewPage() {
                 <button
                   type="button"
                   disabled={completing}
-                  onClick={() => void handleFinishEarlyOrComplete()}
+                  onClick={handleFinishEarlyOrComplete}
                   className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
                 >
                   Ver resumo final
@@ -399,6 +432,55 @@ export function StudentReviewPage() {
           </div>
         ) : null}
       </article>
+
+      {showZeroAnsweredConfirm ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-empty-review-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="confirm-empty-review-title" className="text-lg font-bold text-slate-900">
+                  Encerrar sem respostas?
+                </h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  Você ainda não respondeu nenhuma questão. Encerrar agora não concederá XP nem
+                  contabilizará esta sessão no seu progresso de revisão.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Fechar"
+                onClick={() => setShowZeroAnsweredConfirm(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={completing}
+                onClick={() => setShowZeroAnsweredConfirm(false)}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Continuar revisão
+              </button>
+              <button
+                type="button"
+                disabled={completing}
+                onClick={() => void completeReviewSession()}
+                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                {completing ? "Encerrando..." : "Encerrar mesmo assim"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
